@@ -1103,10 +1103,10 @@
           populateFilters();
           renderCurrentTab();
         }
-      } catch (_) {}
+      }catch (_) {}
     }
 
-    async function publishLiveNow() async function publishLiveNow() {
+    async function publishLiveNow() {
   if (!isAdminUnlocked()) return toast("Unlock Admin first!", "err");
   const cfg = getSyncConfig();
   const owner = (cfg.owner || "").trim();
