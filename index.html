@@ -1106,12 +1106,79 @@
       } catch (_) {}
     }
 
-    async function publishLiveNow() {
-      if (!isAdminUnlocked()) return toast("Unlock Admin first!", "err");
-      const cfg = getSyncConfig();
-      if (!cfg.owner || !cfg.repo || !cfg.token) {
-        return toast("Owner, Repo aur Token fill karein!", "err");
+    async function publishLiveNow() async function publishLiveNow() {
+  if (!isAdminUnlocked()) return toast("Unlock Admin first!", "err");
+  const cfg = getSyncConfig();
+  const owner = (cfg.owner || "").trim();
+  const repo = (cfg.repo || "").trim();
+  const branch = (cfg.branch || "main").trim();
+  const path = (cfg.path || "data/live-data.json").trim();
+  const token = (cfg.token || "").trim();
+
+  if (!owner || !repo || !token) {
+    return toast("Owner, Repo aur Token fill karein!", "err");
+  }
+
+  const apiUrl = `https://api.github.com/repos/${owner}/${repo}/contents/${path}`;
+  const payload = {
+    updatedAt: new Date().toISOString(),
+    rows: state.rows,
+    feedbackMap: state.feedbackMap,
+    agentTargets: state.agentTargets
+  };
+
+  const jsonStr = JSON.stringify(payload);
+  const bytes = new TextEncoder().encode(jsonStr);
+  let bin = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    bin += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+  }
+  const b64 = btoa(bin);
+
+  let sha;
+  try {
+    const head = await fetch(`${apiUrl}?ref=${encodeURIComponent(branch)}`, {
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: "application/vnd.github+json"
       }
+    });
+    if (head.ok) {
+      const j = await head.json();
+      sha = j.sha;
+    }
+  } catch (_) {}
+
+  const putRes = await fetch(apiUrl, {
+    method: "PUT",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: "application/vnd.github+json",
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({
+      message: `Update live MIS data (${state.rows.length} rows)`,
+      content: b64,
+      branch,
+      ...(sha ? { sha } : {})
+    })
+  });
+
+  if (putRes.ok) {
+    document.getElementById("status-text").textContent = `Live Published: ${state.rows.length.toLocaleString()} Rows`;
+    toast("Published! Dusre system me refresh par update dikhega.");
+    return;
+  }
+
+  let detail = "";
+  try {
+    const errJson = await putRes.json();
+    detail = errJson.message || "";
+  } catch (_) {}
+
+  toast(`Publish failed (${putRes.status}): ${detail || "Token/payload check karein."}`, "err");
+}
       toast("Publishing live JSON to GitHub...");
       const apiUrl = `https://api.github.com/repos/${cfg.owner}/${cfg.repo}/contents/${cfg.path}`;
       const payload = {
