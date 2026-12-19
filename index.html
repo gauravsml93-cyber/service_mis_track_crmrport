@@ -118,7 +118,10 @@
         <input id="cfg-token" type="password" placeholder="github_pat_..." class="w-full px-3 py-2 rounded-xl border border-slate-300" />
       </div>
       <div class="flex flex-wrap items-center justify-between gap-2 pt-2">
-        <button onclick="clearAdminSession()" class="px-3 py-2 rounded-xl text-xs font-bold bg-slate-100 text-slate-700 hover:bg-slate-200 cursor-pointer">Lock Admin</button>
+        <div class="flex items-center gap-2">
+          <button onclick="clearAdminSession()" class="px-3 py-2 rounded-xl text-xs font-bold bg-slate-100 text-slate-700 hover:bg-slate-200 cursor-pointer">Lock Admin</button>
+          <button onclick="resetAdminPasscode()" class="px-3 py-2 rounded-xl text-xs font-bold bg-amber-100 text-amber-900 hover:bg-amber-200 cursor-pointer">Reset Passcode</button>
+        </div>
         <div class="flex items-center gap-2">
           <button onclick="saveAdminConfig()" class="px-4 py-2 rounded-xl text-xs font-bold bg-indigo-600 text-white hover:bg-indigo-700 cursor-pointer">Save Sync Config</button>
           <button onclick="publishLiveNow()" class="px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer">Publish Current Data Now</button>
@@ -155,6 +158,10 @@
         <button id="admin-sync-btn" onclick="openAdminModal()" class="hidden items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer">
           <i data-lucide="cloud-upload" class="w-4 h-4"></i>
           <span>Sync Settings</span>
+        </button>
+        <button id="admin-reset-btn" onclick="forgotPasscodeFlow()" title="Reset Admin Passcode" class="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl text-xs font-semibold bg-white text-slate-700 hover:bg-slate-100 border border-slate-300 cursor-pointer">
+          <i data-lucide="key-round" class="w-3.5 h-3.5"></i>
+          <span>Reset Pass</span>
         </button>
         <button id="admin-toggle-btn" onclick="toggleAdminAuth()" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-amber-50 text-amber-800 hover:bg-amber-100 border border-amber-200 cursor-pointer">
           <i data-lucide="lock" class="w-4 h-4"></i>
@@ -269,6 +276,8 @@
       rows: INITIAL_DATA.slice(),
       feedbackMap: {}, // optional uploaded feedback rows keyed by agent
       agentTargets: {}, // editable per-agent targets
+      callReportRows: [], // dedicated Call Report sheet raw rows for Tab 3
+      callReportMeta: { fileName: '', uploadedAt: '' },
       activeTab: 'tab1',
       uploadMode: 'replace',
       selectedProducts: new Set(),
@@ -278,14 +287,36 @@
       charts: { disp: null, comp: null }
     };
 
-    // Parse "08 Oct 2026, 11:57 pm" or Excel date to YYYY-MM-DD
+    // Parse "09-10-2026" (DD-MM-YYYY), "08 Oct 2026, 11:57 pm", Excel serial, or YYYY-MM-DD to YYYY-MM-DD (local, no UTC shift)
     function toIsoDate(raw) {
-      if (!raw) return '';
+      if (raw === null || raw === undefined || raw === '') return '';
+      if (typeof raw === 'number' && Number.isFinite(raw)) {
+        const d = new Date(Date.UTC(1899, 11, 30) + Math.round(raw * 86400000));
+        if (!isNaN(d.getTime())) {
+          const y = d.getUTCFullYear();
+          const m = String(d.getUTCMonth() + 1).padStart(2, '0');
+          const day = String(d.getUTCDate()).padStart(2, '0');
+          return `${y}-${m}-${day}`;
+        }
+        return '';
+      }
       const s = String(raw).trim();
-      if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+      if (!s) return '';
+      // YYYY-MM-DD or YYYY/MM/DD
+      let m = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[T\s].*)?$/);
+      if (m) return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
+      // DD-MM-YYYY or DD/MM/YYYY (e.g. Created (IST): 09-10-2026)
+      m = s.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})(?:[,\s].*)?$/);
+      if (m) return `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+      // Textual dates like "08 Oct 2026, 11:57 pm"
       const clean = s.split(',')[0].trim();
       const d = new Date(clean);
-      if (!isNaN(d.getTime())) return d.toISOString().split('T')[0];
+      if (!isNaN(d.getTime())) {
+        const y = d.getFullYear();
+        const mo = String(d.getMonth() + 1).padStart(2, '0');
+        const day = String(d.getDate()).padStart(2, '0');
+        return `${y}-${mo}-${day}`;
+      }
       return '';
     }
 
@@ -432,8 +463,9 @@
 
       return state.rows.filter(r => {
         const iso = toIsoDate(r.created);
-        if (df && iso && iso < df) return false;
-        if (dt && iso && iso > dt) return false;
+        if ((df || dt) && !iso) return false;
+        if (df && iso < df) return false;
+        if (dt && iso > dt) return false;
         if (comp !== 'ALL' && r.company !== comp) return false;
         if (state.selectedProducts.size && !state.selectedProducts.has(r.product)) return false;
         if (state.selectedProcesses.size && !state.selectedProcesses.has(r.process)) return false;
@@ -679,43 +711,116 @@
       else if (state.activeTab === 'tab3') {
         const assignedRows = rows.filter(isAssigned);
         const agMap = groupBy(assignedRows, r => r.agent);
-        const agents = Array.from(agMap.entries()).sort((a,b)=>b[1].length-a[1].length);
+        const hasCallRaw = Array.isArray(state.callReportRows) && state.callReportRows.length > 0;
+        const callRows = hasCallRaw ? getFilteredCallRows(rows) : [];
+        const callMap = groupBy(callRows, r => r.agent || '(Unspecified Agent)');
+
+        const agentNames = new Set(agMap.keys());
+        if (hasCallRaw) callMap.forEach((_, k) => { if (k && k !== '(Unspecified Agent)') agentNames.add(k); });
+        const agents = Array.from(agentNames).sort((a, b) => (agMap.get(b)?.length || 0) - (agMap.get(a)?.length || 0));
+
+        const totalCalls = callRows.length;
+        const totalConnected = callRows.filter(c => c.isConnected).length;
+        const totalMissed = callRows.filter(c => c.isMissed).length;
+        const totalNotConn = callRows.filter(c => c.isNotConnected).length;
+        const totalDurSec = callRows.reduce((s, c) => s + (Number(c.durationSec) || 0), 0);
+        const avgDurMin = totalCalls ? (totalDurSec / 60 / totalCalls).toFixed(1) : '0.0';
 
         area.innerHTML = `
           <div class="space-y-6">
-            <div>
-              <h3 class="text-sm sm:text-base font-extrabold text-slate-900 mb-1">1. Agent Wise Calling Status</h3>
-              <p class="text-xs text-slate-500 mb-3">Connected / Not Connected (PNP), In Progress, Pending aur Completed ka clickable status.</p>
-              <div class="overflow-x-auto scroll-box rounded-xl border border-slate-200">
-                <table class="w-full text-xs sm:text-sm text-left border-collapse">
-                  <thead class="bg-slate-100 text-slate-700 font-bold">
-                    <tr>
-                      <th class="sticky-head bg-slate-100 px-4 py-3 border-r">Agent Name</th>
+            <div class="flex flex-wrap items-center justify-between gap-3 bg-indigo-50/70 border border-indigo-200 rounded-2xl p-3.5">
+              <div>
+                <h3 class="text-sm sm:text-base font-extrabold text-slate-900">1. Agent Wise Calling Status (Call Report Raw)</h3>
+                <p class="text-xs text-slate-600">
+                  ${hasCallRaw
+                    ? `Active Call Report: <b>${esc(state.callReportMeta.fileName || 'Uploaded Sheet')}</b> (${callRows.length.toLocaleString()} filtered rows • ${totalConnected.toLocaleString()} connected • Avg ${avgDurMin} min/call)`
+                    : 'Abhi Call Report sheet upload nahi hui hai — neeche upload button se Call Report raw upload karein (fallback mein Service Raw attempts dikh rahe hain).'}
+                </p>
+              </div>
+              <label class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-indigo-600 text-white hover:bg-indigo-700 cursor-pointer shadow-xs">
+                <i data-lucide="phone-call" class="w-4 h-4"></i>
+                <span>Upload Call Report (.xlsx/.csv)</span>
+                <input type="file" accept=".xlsx,.xls,.csv" onchange="handleCallReportUpload(event)" class="hidden" />
+              </label>
+            </div>
+
+            ${hasCallRaw ? `
+              <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div class="rounded-xl border border-slate-200 bg-white p-3">
+                  <div class="text-[10px] font-bold uppercase text-slate-500">Total Calls</div>
+                  <div class="text-xl font-extrabold text-slate-900 mt-0.5">${totalCalls.toLocaleString()}</div>
+                </div>
+                <div class="rounded-xl border border-emerald-200 bg-emerald-50/60 p-3">
+                  <div class="text-[10px] font-bold uppercase text-emerald-700">Connected</div>
+                  <div class="text-xl font-extrabold text-emerald-800 mt-0.5">${totalConnected.toLocaleString()}</div>
+                </div>
+                <div class="rounded-xl border border-rose-200 bg-rose-50/60 p-3">
+                  <div class="text-[10px] font-bold uppercase text-rose-700">Missed / Not Connected</div>
+                  <div class="text-xl font-extrabold text-rose-800 mt-0.5">${(totalMissed + totalNotConn).toLocaleString()}</div>
+                </div>
+                <div class="rounded-xl border border-indigo-200 bg-indigo-50/60 p-3">
+                  <div class="text-[10px] font-bold uppercase text-indigo-700">Total Talk Time</div>
+                  <div class="text-xl font-extrabold text-indigo-800 mt-0.5">${Math.round(totalDurSec / 60).toLocaleString()} min</div>
+                </div>
+              </div>
+            ` : ''}
+
+            <div class="overflow-x-auto scroll-box rounded-xl border border-slate-200">
+              <table class="w-full text-xs sm:text-sm text-left border-collapse">
+                <thead class="bg-slate-100 text-slate-700 font-bold">
+                  <tr>
+                    <th class="sticky-head bg-slate-100 px-4 py-3 border-r">Agent Name</th>
+                    ${hasCallRaw ? `
+                      <th class="px-3 py-3 text-right">Total Calls</th>
+                      <th class="px-3 py-3 text-right">Connected</th>
+                      <th class="px-3 py-3 text-right">Missed</th>
+                      <th class="px-3 py-3 text-right">Not Connected</th>
+                      <th class="px-3 py-3 text-right">Talk Time (min)</th>
+                      <th class="px-3 py-3 text-right">Assigned Leads</th>
+                    ` : `
                       <th class="px-3 py-3 text-right">Assigned</th>
                       <th class="px-3 py-3 text-right">In Progress</th>
                       <th class="px-3 py-3 text-right">Pending</th>
                       <th class="px-3 py-3 text-right">Completed</th>
                       <th class="px-3 py-3 text-right">Not Req / Rej</th>
                       <th class="px-3 py-3 text-right">Not Connected Attempts</th>
-                    </tr>
-                  </thead>
-                  <tbody class="divide-y divide-slate-200">
-                    ${agents.map(([ag, list]) => {
-                      const nc = list.reduce((s, x) => s + (Number(x.notConnected)||0), 0);
+                    `}
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-200">
+                  ${agents.map(ag => {
+                    const list = agMap.get(ag) || [];
+                    const cList = callMap.get(ag) || [];
+                    if (hasCallRaw) {
+                      const conn = cList.filter(c => c.isConnected);
+                      const miss = cList.filter(c => c.isMissed);
+                      const ncList = cList.filter(c => c.isNotConnected);
+                      const mins = (cList.reduce((s, c) => s + (Number(c.durationSec) || 0), 0) / 60).toFixed(1);
                       return `
                       <tr class="hover:bg-indigo-50/30">
                         <td class="sticky-col bg-white px-4 py-2.5 font-semibold border-r">${esc(ag)}</td>
-                        <td class="px-3 py-2.5 text-right">${countBtn(list.length, `drillAgent('${escJs(ag)}','ALL')`, 'font-bold text-indigo-700')}</td>
-                        <td class="px-3 py-2.5 text-right">${countBtn(list.filter(x=>effectiveStatus(x)==='In Progress').length, `drillAgent('${escJs(ag)}','In Progress')`, 'font-bold text-violet-700')}</td>
-                        <td class="px-3 py-2.5 text-right">${countBtn(list.filter(x=>effectiveStatus(x)==='Pending').length, `drillAgent('${escJs(ag)}','Pending')`, 'font-bold text-amber-700')}</td>
-                        <td class="px-3 py-2.5 text-right">${countBtn(list.filter(isCompletedRow).length, `drillAgent('${escJs(ag)}','Completed')`, 'font-bold text-emerald-700')}</td>
-                        <td class="px-3 py-2.5 text-right">${countBtn(list.filter(x=>effectiveStatus(x)==='Not Required / Rejected').length, `drillAgent('${escJs(ag)}','Not Required / Rejected')`, 'font-bold text-rose-600')}</td>
-                        <td class="px-3 py-2.5 text-right font-semibold text-slate-700">${nc}</td>
+                        <td class="px-3 py-2.5 text-right">${countBtn(cList.length, `openCallDrill('${escJs(ag)} — All Calls', state.callReportRows.filter(x=>x.agent==='${escJs(ag)}'))`, 'font-bold text-indigo-700')}</td>
+                        <td class="px-3 py-2.5 text-right">${countBtn(conn.length, `openCallDrill('${escJs(ag)} — Connected', state.callReportRows.filter(x=>x.agent==='${escJs(ag)}' && x.isConnected))`, 'font-bold text-emerald-700')}</td>
+                        <td class="px-3 py-2.5 text-right">${countBtn(miss.length, `openCallDrill('${escJs(ag)} — Missed', state.callReportRows.filter(x=>x.agent==='${escJs(ag)}' && x.isMissed))`, 'font-bold text-rose-600')}</td>
+                        <td class="px-3 py-2.5 text-right">${countBtn(ncList.length, `openCallDrill('${escJs(ag)} — Not Connected', state.callReportRows.filter(x=>x.agent==='${escJs(ag)}' && x.isNotConnected))`, 'font-bold text-amber-700')}</td>
+                        <td class="px-3 py-2.5 text-right font-semibold text-slate-700">${mins}</td>
+                        <td class="px-3 py-2.5 text-right">${countBtn(list.length, `drillAgent('${escJs(ag)}','ALL')`, 'font-bold text-slate-700')}</td>
                       </tr>`;
-                    }).join('')}
-                  </tbody>
-                </table>
-              </div>
+                    }
+                    const nc = list.reduce((s, x) => s + (Number(x.notConnected) || 0), 0);
+                    return `
+                    <tr class="hover:bg-indigo-50/30">
+                      <td class="sticky-col bg-white px-4 py-2.5 font-semibold border-r">${esc(ag)}</td>
+                      <td class="px-3 py-2.5 text-right">${countBtn(list.length, `drillAgent('${escJs(ag)}','ALL')`, 'font-bold text-indigo-700')}</td>
+                      <td class="px-3 py-2.5 text-right">${countBtn(list.filter(x=>effectiveStatus(x)==='In Progress').length, `drillAgent('${escJs(ag)}','In Progress')`, 'font-bold text-violet-700')}</td>
+                      <td class="px-3 py-2.5 text-right">${countBtn(list.filter(x=>effectiveStatus(x)==='Pending').length, `drillAgent('${escJs(ag)}','Pending')`, 'font-bold text-amber-700')}</td>
+                      <td class="px-3 py-2.5 text-right">${countBtn(list.filter(isCompletedRow).length, `drillAgent('${escJs(ag)}','Completed')`, 'font-bold text-emerald-700')}</td>
+                      <td class="px-3 py-2.5 text-right">${countBtn(list.filter(x=>effectiveStatus(x)==='Not Required / Rejected').length, `drillAgent('${escJs(ag)}','Not Required / Rejected')`, 'font-bold text-rose-600')}</td>
+                      <td class="px-3 py-2.5 text-right font-semibold text-slate-700">${nc}</td>
+                    </tr>`;
+                  }).join('')}
+                </tbody>
+              </table>
             </div>
 
             <div>
@@ -733,7 +838,8 @@
                     </tr>
                   </thead>
                   <tbody class="divide-y divide-slate-200">
-                    ${agents.map(([ag, list]) => {
+                    ${agents.map(ag => {
+                      const list = agMap.get(ag) || [];
                       const ach = list.filter(isCompletedRow).length;
                       const tgt = state.agentTargets[ag] ?? Math.max(list.length, 1);
                       const pct = tgt > 0 ? ((ach / tgt) * 100).toFixed(1) + '%' : '0%';
@@ -916,9 +1022,15 @@
     }
 
 
-    const ADMIN_PASS_HASH = "240be518fabd2724ddb6f04eeb1da5967448d7e831c08c8fa822809f74c720a9"; // default 'admin123' - change via prompt if desired
+    const DEFAULT_ADMIN_PASS_HASH = "240be518fabd2724ddb6f04eeb1da5967448d7e831c08c8fa822809f74c720a9"; // default 'admin123'
+    const ADMIN_PASS_STORAGE_KEY = "mis_admin_pass_hash_v1";
+    const ADMIN_RECOVERY_KEY = "mis_admin_recovery_code_v1";
     const SYNC_CFG_KEY = "mis_gh_sync_cfg_v1";
     const ADMIN_AUTH_KEY = "mis_admin_unlocked_v1";
+
+    function getActivePassHash() {
+      return localStorage.getItem(ADMIN_PASS_STORAGE_KEY) || DEFAULT_ADMIN_PASS_HASH;
+    }
 
     function isAdminUnlocked() {
       return sessionStorage.getItem(ADMIN_AUTH_KEY) === "1";
@@ -957,12 +1069,46 @@
       const pass = prompt("Enter Admin Passcode:");
       if (pass === null) return;
       const h = await sha256Hex(pass);
-      if (h === ADMIN_PASS_HASH) {
+      if (h === getActivePassHash()) {
         sessionStorage.setItem(ADMIN_AUTH_KEY, "1");
         applyAdminVisibility();
         toast("Admin unlocked!");
       } else {
-        toast("Invalid passcode!", "err");
+        toast("Invalid passcode! Reset Pass use karein.", "err");
+      }
+    }
+
+    async function resetAdminPasscode() {
+      if (!isAdminUnlocked()) return toast("Unlock Admin first!", "err");
+      const nextPass = prompt("New Admin Passcode (min 6 chars):");
+      if (!nextPass || nextPass.length < 6) return toast("Passcode kam se kam 6 characters ka ho!", "err");
+      const confirmPass = prompt("Confirm New Admin Passcode:");
+      if (nextPass !== confirmPass) return toast("Passcode match nahi hua!", "err");
+      const rec = prompt("Optional Recovery Key (bhoolne par reset ke liye, ya OK chhodein):") || "";
+      localStorage.setItem(ADMIN_PASS_STORAGE_KEY, await sha256Hex(nextPass));
+      if (rec.trim()) localStorage.setItem(ADMIN_RECOVERY_KEY, await sha256Hex(rec.trim()));
+      toast("Admin passcode update ho gaya!");
+    }
+
+    async function forgotPasscodeFlow() {
+      const savedRec = localStorage.getItem(ADMIN_RECOVERY_KEY);
+      if (savedRec) {
+        const entered = prompt("Recovery Key daalein (ya default reset ke liye Cancel karein):");
+        if (entered === null) return;
+        if ((await sha256Hex(entered.trim())) !== savedRec) {
+          return toast("Wrong Recovery Key!", "err");
+        }
+      } else {
+        const ok = confirm("Koi Recovery Key set nahi hai. Kya aap Admin Passcode ko default (admin123) par reset karna chahte hain?");
+        if (!ok) return;
+      }
+      const newPass = prompt("Naya Admin Passcode set karein (ya default admin123 ke liye Cancel karein):");
+      if (newPass && newPass.length >= 6) {
+        localStorage.setItem(ADMIN_PASS_STORAGE_KEY, await sha256Hex(newPass));
+        toast("Naya passcode set ho gaya!");
+      } else {
+        localStorage.removeItem(ADMIN_PASS_STORAGE_KEY);
+        toast("Passcode reset to default: admin123");
       }
     }
 
@@ -1029,6 +1175,8 @@
           state.rows = rows;
           if (payload.feedbackMap) state.feedbackMap = payload.feedbackMap;
           if (payload.agentTargets) state.agentTargets = payload.agentTargets;
+          if (Array.isArray(payload.callReportRows)) state.callReportRows = payload.callReportRows;
+          if (payload.callReportMeta) state.callReportMeta = payload.callReportMeta;
           document.getElementById("status-text").textContent = `Live Synced: ${state.rows.length.toLocaleString()} Rows`;
           populateFilters();
           renderCurrentTab();
@@ -1048,7 +1196,9 @@
         updatedAt: new Date().toISOString(),
         rows: state.rows,
         feedbackMap: state.feedbackMap,
-        agentTargets: state.agentTargets
+        agentTargets: state.agentTargets,
+        callReportRows: state.callReportRows,
+        callReportMeta: state.callReportMeta
       };
       const b64 = btoa(unescape(encodeURIComponent(JSON.stringify(payload))));
       let sha = undefined;
@@ -1083,6 +1233,96 @@
       }
     }
 
+
+    function normalizeCallRow(r) {
+      const agent = String(r['Agent'] ?? r['Agent Name'] ?? r['Executive'] ?? r['Caller'] ?? r['User'] ?? '').trim();
+      const status = String(r['Call Status'] ?? r['Status'] ?? r['Disposition'] ?? r['Call Type'] ?? '').trim();
+      const durationRaw = r['Duration (sec)'] ?? r['Duration'] ?? r['Talk Time'] ?? r['Call Duration'] ?? 0;
+      const durationSec = Number(String(durationRaw).replace(/[^0-9.]/g, '')) || 0;
+      const dateRaw = r['Call Date'] ?? r['Date'] ?? r['Created (IST)'] ?? r['Time'] ?? r['Start Time'] ?? '';
+      const callDate = toIsoDate(dateRaw);
+      const company = String(r['Company'] ?? r['Company Name'] ?? r['Project'] ?? '').trim();
+      const customer = String(r['Customer'] ?? r['Customer Name'] ?? r['Lead Name'] ?? '').trim();
+      const mobile = String(r['Mobile'] ?? r['Phone'] ?? r['Number'] ?? r['Caller Number'] ?? '').trim();
+      const remarks = String(r['Remarks'] ?? r['Notes'] ?? r['Recording'] ?? '').trim();
+      const isConnected = /connect|answered|completed|talk/i.test(status) && !/not\s*connect|missed|no\s*answer|busy|fail|pnp|abandon/i.test(status);
+      const isMissed = /missed|no\s*answer|abandon|unanswered/i.test(status);
+      const isNotConnected = !isConnected && (/not\s*connect|pnp|busy|fail|switch|unreachable|declin/i.test(status) || isMissed || status === '');
+      return {
+        agent, status: status || (isConnected ? 'Connected' : 'Not Connected'),
+        durationSec, callDate, company, customer, mobile, remarks,
+        isConnected, isMissed, isNotConnected
+      };
+    }
+
+    function pickCallReportSheet(wb) {
+      const names = wb.SheetNames || [];
+      const match = names.find(n => /call\s*report|calls|call_report|calling/i.test(n));
+      return wb.Sheets[match || names[0]];
+    }
+
+    function handleCallReportUpload(e) {
+      const file = e.target.files[0];
+      if (!file) return;
+      toast('Reading Call Report sheet...');
+      const reader = new FileReader();
+      reader.onload = function(evt) {
+        try {
+          const wb = XLSX.read(new Uint8Array(evt.target.result), { type: 'array' });
+          const sheet = pickCallReportSheet(wb);
+          const raw = XLSX.utils.sheet_to_json(sheet, { defval: '' });
+          const mapped = raw
+            .map(normalizeCallRow)
+            .filter(x => x.agent || x.mobile || x.status);
+          state.callReportRows = mapped;
+          state.callReportMeta = { fileName: file.name, uploadedAt: new Date().toISOString() };
+          renderCurrentTab();
+          toast(`Call Report loaded (${mapped.length.toLocaleString()} call rows)! Sync Settings se publish karein.`);
+        } catch (err) {
+          toast('Invalid Call Report Excel/CSV file!', 'err');
+        }
+        e.target.value = '';
+      };
+      reader.readAsArrayBuffer(file);
+    }
+
+    function getFilteredCallRows(serviceRows) {
+      const df = document.getElementById('f-date-from').value;
+      const dt = document.getElementById('f-date-to').value;
+      const comp = document.getElementById('f-company').value;
+      const allowedAgents = new Set(serviceRows.filter(isAssigned).map(r => r.agent));
+
+      return state.callReportRows.filter(r => {
+        if ((df || dt) && r.callDate) {
+          if (df && r.callDate < df) return false;
+          if (dt && r.callDate > dt) return false;
+        }
+        if (comp !== 'ALL' && r.company && r.company !== comp) return false;
+        if (state.selectedAgents.size && !state.selectedAgents.has(r.agent)) return false;
+        if (!state.selectedAgents.size && (df || dt || comp !== 'ALL' || state.selectedProducts.size || state.selectedProcesses.size)) {
+          if (r.agent && allowedAgents.size && !allowedAgents.has(r.agent)) return false;
+        }
+        return true;
+      });
+    }
+
+    function openCallDrill(title, callList) {
+      const mapped = callList.map((c, idx) => ({
+        leadId: `CALL-${idx + 1}`,
+        customer: c.customer || '(Call Record)',
+        mobile: c.mobile,
+        company: c.company || state.callReportMeta.fileName || 'Call Report',
+        agent: c.agent,
+        product: 'Call Report',
+        process: c.callDate || '-',
+        disposition: c.status,
+        subDisposition: `${c.durationSec}s`,
+        overallCompleted: c.isConnected ? 'Yes' : 'No',
+        remarks: c.remarks || `Duration: ${c.durationSec} sec`
+      }));
+      openDrill(title, mapped);
+    }
+
     function handleRawUpload(e) {
       const file = e.target.files[0];
       if (!file) return;
@@ -1106,7 +1346,7 @@
             etaOverdue: String(r['ETA overdue'] ?? 'No').trim(),
             notConnected: Number(r['Not connected attempts'] ?? 0) || 0,
             remarks: String(r['Remarks'] ?? '').trim(),
-            created: String(r['Created (IST)'] ?? r['Date'] ?? '').trim(),
+            created: r['Created (IST)'] ?? r['Created Date'] ?? r['Created'] ?? r['Date'] ?? '',
             assignedDate: String(r['Assigned date (IST)'] ?? '').trim(),
             completedDate: String(r['Completed date (IST)'] ?? '').trim(),
             leadKey: String(r['Lead key'] ?? '').trim()
@@ -1176,3 +1416,4 @@
   </script>
 </body>
 </html>
+index-v2_
