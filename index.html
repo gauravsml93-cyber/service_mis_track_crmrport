@@ -1,0 +1,1178 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Live Service Operations & MIS Dashboard</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.2/package/dist/xlsx.full.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <style>
+    body { font-family: 'Inter', sans-serif; background: #f4f6fb; color: #0f172a; }
+    .scroll-box::-webkit-scrollbar { height: 7px; width: 7px; }
+    .scroll-box::-webkit-scrollbar-track { background: #f1f5f9; border-radius: 6px; }
+    .scroll-box::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 6px; }
+    .count-btn {
+      display: inline-flex; align-items: center; justify-content: flex-end;
+      padding: 2px 8px; border-radius: 8px; font-variant-numeric: tabular-nums;
+      cursor: pointer; transition: all 0.14s ease;
+    }
+    .count-btn:hover { background: rgba(79,70,229,0.12); text-decoration: underline; transform: translateY(-1px); }
+    .ms-dropdown {
+      position: absolute; top: 100%; left: 0; right: 0; z-index: 40;
+      background: #fff; border: 1px solid #cbd5e1; border-radius: 12px;
+      box-shadow: 0 12px 28px rgba(15,23,42,0.14); max-height: 240px; overflow-y: auto;
+      margin-top: 4px; padding: 6px;
+    }
+    .sticky-col { position: sticky; left: 0; z-index: 10; }
+    .sticky-head { position: sticky; left: 0; z-index: 20; }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- Toast -->
+  <div id="toast-box" class="fixed bottom-5 right-5 z-[70] flex flex-col gap-2 pointer-events-none"></div>
+
+  <!-- Drill-Down Modal -->
+  <div id="drill-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/60 backdrop-blur-xs p-3 sm:p-6">
+    <div class="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-6xl max-h-[88vh] flex flex-col overflow-hidden">
+      <div class="px-5 py-4 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-indigo-100 text-indigo-700 uppercase">Clickable Count Details</span>
+          <h3 id="drill-title" class="text-base sm:text-lg font-bold text-slate-900 mt-1">Details</h3>
+          <p id="drill-sub" class="text-xs text-slate-500">0 records</p>
+        </div>
+        <div class="flex items-center gap-2">
+          <input type="text" id="drill-search" oninput="filterDrill(this.value)" placeholder="Search in details..." class="px-3 py-1.5 rounded-xl border border-slate-300 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+          <button onclick="exportDrillExcel()" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer">
+            <i data-lucide="download" class="w-3.5 h-3.5"></i> Export (.xlsx)
+          </button>
+          <button onclick="closeDrill()" class="p-2 rounded-xl hover:bg-slate-200 text-slate-600 cursor-pointer">
+            <i data-lucide="x" class="w-5 h-5"></i>
+          </button>
+        </div>
+      </div>
+      <div id="drill-body" class="p-4 overflow-auto scroll-box flex-1"></div>
+    </div>
+  </div>
+
+  <!-- Live Weblink / Upload Modal -->
+  <div id="share-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4">
+    <div class="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-lg p-6 space-y-4">
+      <div class="flex items-center justify-between">
+        <h3 class="text-lg font-bold text-slate-900">Share Live Weblink</h3>
+        <button onclick="document.getElementById('share-modal').classList.add('hidden');document.getElementById('share-modal').classList.remove('flex')" class="p-1.5 rounded-lg hover:bg-slate-100 cursor-pointer">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+      <p class="text-xs text-slate-600 leading-relaxed">
+        Is single HTML file ko free mein live URL par publish karne ke liye aap <b>Netlify Drop</b> (app.netlify.com/drop) ya <b>GitHub Pages</b> par upload kar sakte hain—uske baad koi bhi team member link khol kar aur apna daily raw Excel upload karke live report dekh sakta hai.
+      </p>
+      <div class="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2">
+        <label class="block text-[11px] font-bold text-slate-500 uppercase">Current Browser Link / Hosted URL</label>
+        <div class="flex gap-2">
+          <input id="share-url-input" type="text" class="flex-1 px-3 py-2 text-xs rounded-lg border border-slate-300 bg-white" readonly />
+          <button onclick="copyShareUrl()" class="px-3.5 py-2 rounded-lg text-xs font-bold bg-indigo-600 text-white hover:bg-indigo-700 cursor-pointer">Copy</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Admin Sync Config Modal (GitHub API / Shared JSON) -->
+  <div id="admin-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4">
+    <div class="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-xl p-6 space-y-4">
+      <div class="flex items-center justify-between">
+        <div>
+          <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 uppercase">Admin Only</span>
+          <h3 class="text-lg font-bold text-slate-900 mt-1">Live Cross-Device Sync Setup</h3>
+        </div>
+        <button onclick="closeAdminModal()" class="p-1.5 rounded-lg hover:bg-slate-100 cursor-pointer">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+      <p class="text-xs text-slate-600 leading-relaxed">
+        GitHub Pages static hosting hai, isliye kisi aur system ke refresh karne par naya Excel data dikhane ke liye data ek shared file (<b>data/live-data.json</b>) mein save hona chahiye. Yahan apni GitHub repo details aur Fine-Grained PAT (Contents: Read &amp; Write) daalein—browser mein save rahega (kisi ko share na karein).
+      </p>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+        <div>
+          <label class="block font-bold text-slate-600 mb-1">GitHub Owner</label>
+          <input id="cfg-owner" type="text" placeholder="gauravsml93-cyber" class="w-full px-3 py-2 rounded-xl border border-slate-300" />
+        </div>
+        <div>
+          <label class="block font-bold text-slate-600 mb-1">Repository Name</label>
+          <input id="cfg-repo" type="text" placeholder="service_mis_track_crmreport" class="w-full px-3 py-2 rounded-xl border border-slate-300" />
+        </div>
+        <div>
+          <label class="block font-bold text-slate-600 mb-1">Branch</label>
+          <input id="cfg-branch" type="text" placeholder="main" class="w-full px-3 py-2 rounded-xl border border-slate-300" />
+        </div>
+        <div>
+          <label class="block font-bold text-slate-600 mb-1">JSON File Path</label>
+          <input id="cfg-path" type="text" placeholder="data/live-data.json" class="w-full px-3 py-2 rounded-xl border border-slate-300" />
+        </div>
+      </div>
+      <div class="text-xs">
+        <label class="block font-bold text-slate-600 mb-1">GitHub Token (Admin Only — Stored Locally)</label>
+        <input id="cfg-token" type="password" placeholder="github_pat_..." class="w-full px-3 py-2 rounded-xl border border-slate-300" />
+      </div>
+      <div class="flex flex-wrap items-center justify-between gap-2 pt-2">
+        <button onclick="clearAdminSession()" class="px-3 py-2 rounded-xl text-xs font-bold bg-slate-100 text-slate-700 hover:bg-slate-200 cursor-pointer">Lock Admin</button>
+        <div class="flex items-center gap-2">
+          <button onclick="saveAdminConfig()" class="px-4 py-2 rounded-xl text-xs font-bold bg-indigo-600 text-white hover:bg-indigo-700 cursor-pointer">Save Sync Config</button>
+          <button onclick="publishLiveNow()" class="px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer">Publish Current Data Now</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Top Header -->
+  <header class="bg-white border-b border-slate-200 sticky top-0 z-30 shadow-2xs">
+    <div class="w-full max-w-none mx-auto px-2 sm:px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-indigo-600 to-blue-600 text-white flex items-center justify-center shadow-sm">
+          <i data-lucide="layout-dashboard" class="w-5 h-5"></i>
+        </div>
+        <div>
+          <h1 class="text-base sm:text-lg font-extrabold text-slate-900 tracking-tight">Service Operations & MIS Live Software</h1>
+          <p class="text-[11px] text-slate-500">Daily Raw Upload • Multi-Select Filters • Clickable Drill-Down • Live Weblink Ready</p>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <span id="status-badge" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+          <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
+          <span id="status-text">Sample Ready (200 Rows)</span>
+        </span>
+
+        <!-- Admin-only Daily Raw Upload Button -->
+        <label id="admin-upload-btn" class="hidden items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-indigo-600 text-white hover:bg-indigo-700 shadow-sm cursor-pointer transition">
+          <i data-lucide="upload-cloud" class="w-4 h-4"></i>
+          <span>Upload &amp; Publish (.xlsx)</span>
+          <input type="file" accept=".xlsx,.xls,.csv" onchange="handleRawUpload(event)" class="hidden" />
+        </label>
+        <button id="admin-sync-btn" onclick="openAdminModal()" class="hidden items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer">
+          <i data-lucide="cloud-upload" class="w-4 h-4"></i>
+          <span>Sync Settings</span>
+        </button>
+        <button id="admin-toggle-btn" onclick="toggleAdminAuth()" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-amber-50 text-amber-800 hover:bg-amber-100 border border-amber-200 cursor-pointer">
+          <i data-lucide="lock" class="w-4 h-4"></i>
+          <span>Admin Login</span>
+        </button>
+
+        <button onclick="openShareModal()" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200 cursor-pointer">
+          <i data-lucide="share-2" class="w-4 h-4"></i>
+          <span>Live Link</span>
+        </button>
+
+        <button onclick="exportAllReports()" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-slate-900 text-white hover:bg-slate-800 cursor-pointer">
+          <i data-lucide="file-spreadsheet" class="w-4 h-4"></i>
+          <span>Export MIS (.xlsx)</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="w-full max-w-none mx-auto px-2 sm:px-4 py-3 space-y-3 flex-1">
+
+    <!-- Global Filters -->
+    <section class="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs">
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <div class="flex items-center gap-2">
+          <i data-lucide="sliders-horizontal" class="w-4 h-4 text-indigo-600"></i>
+          <h2 class="text-xs font-bold text-slate-800 uppercase tracking-wider">Global Filters</h2>
+          <span id="filter-count-pill" class="hidden px-2 py-0.5 text-[10px] font-bold rounded-full bg-indigo-100 text-indigo-700">0 Active</span>
+        </div>
+        <button onclick="resetAllFilters()" class="text-xs font-semibold text-slate-600 hover:text-indigo-600 inline-flex items-center gap-1 cursor-pointer">
+          <i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i> Reset Filters
+        </button>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
+        <div>
+          <label class="block text-[11px] font-semibold text-slate-500 uppercase mb-1">Date From</label>
+          <input type="date" id="f-date-from" onchange="applyAllFilters()" class="w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-medium focus:ring-2 focus:ring-indigo-500 outline-none" />
+        </div>
+        <div>
+          <label class="block text-[11px] font-semibold text-slate-500 uppercase mb-1">Date To</label>
+          <input type="date" id="f-date-to" onchange="applyAllFilters()" class="w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-medium focus:ring-2 focus:ring-indigo-500 outline-none" />
+        </div>
+        <div>
+          <label class="block text-[11px] font-semibold text-slate-500 uppercase mb-1">Company</label>
+          <select id="f-company" onchange="applyAllFilters()" class="w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-medium focus:ring-2 focus:ring-indigo-500 outline-none">
+            <option value="ALL">All Companies</option>
+          </select>
+        </div>
+
+        <!-- Multi-Select: Product -->
+        <div class="relative" id="ms-product-wrap">
+          <label class="block text-[11px] font-semibold text-slate-500 uppercase mb-1">Product (Multi-Select)</label>
+          <button type="button" onclick="toggleMs('product')" id="ms-product-btn" class="w-full text-left rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-medium flex items-center justify-between cursor-pointer">
+            <span class="truncate">All Products</span>
+            <i data-lucide="chevron-down" class="w-3.5 h-3.5 text-slate-500 shrink-0"></i>
+          </button>
+          <div id="ms-product-dd" class="ms-dropdown hidden"></div>
+        </div>
+
+        <!-- Multi-Select: Process -->
+        <div class="relative" id="ms-process-wrap">
+          <label class="block text-[11px] font-semibold text-slate-500 uppercase mb-1">Process (Multi-Select)</label>
+          <button type="button" onclick="toggleMs('process')" id="ms-process-btn" class="w-full text-left rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-medium flex items-center justify-between cursor-pointer">
+            <span class="truncate">All Processes</span>
+            <i data-lucide="chevron-down" class="w-3.5 h-3.5 text-slate-500 shrink-0"></i>
+          </button>
+          <div id="ms-process-dd" class="ms-dropdown hidden"></div>
+        </div>
+
+        <!-- Multi-Select: Agent -->
+        <div class="relative" id="ms-agent-wrap">
+          <label class="block text-[11px] font-semibold text-slate-500 uppercase mb-1">Agent (Multi-Select)</label>
+          <button type="button" onclick="toggleMs('agent')" id="ms-agent-btn" class="w-full text-left rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-medium flex items-center justify-between cursor-pointer">
+            <span class="truncate">All Agents</span>
+            <i data-lucide="chevron-down" class="w-3.5 h-3.5 text-slate-500 shrink-0"></i>
+          </button>
+          <div id="ms-agent-dd" class="ms-dropdown hidden"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Navigation Tabs (4 Main Tabs + Daily Raw Upload Hub) -->
+    <section class="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden">
+      <div class="border-b border-slate-200 bg-slate-50/90 px-3 pt-2.5 flex items-center gap-1.5 overflow-x-auto scroll-box">
+        <button onclick="switchTab('tab1')" data-tab="tab1" class="tab-btn whitespace-nowrap px-4 py-2.5 text-xs sm:text-sm font-bold rounded-t-xl border-b-2 cursor-pointer">
+          Tab 1: Dashboard
+        </button>
+        <button onclick="switchTab('tab2')" data-tab="tab2" class="tab-btn whitespace-nowrap px-4 py-2.5 text-xs sm:text-sm font-bold rounded-t-xl border-b-2 cursor-pointer">
+          Tab 2: Lead Summary Report
+        </button>
+        <button onclick="switchTab('tab3')" data-tab="tab3" class="tab-btn whitespace-nowrap px-4 py-2.5 text-xs sm:text-sm font-bold rounded-t-xl border-b-2 cursor-pointer">
+          Tab 3: Agent Call Summary Report
+        </button>
+        <button onclick="switchTab('tab4')" data-tab="tab4" class="tab-btn whitespace-nowrap px-4 py-2.5 text-xs sm:text-sm font-bold rounded-t-xl border-b-2 cursor-pointer">
+          Tab 4: Feedback Report
+        </button>
+        <button id="tab-upload-btn" onclick="switchTab('tabUpload')" data-tab="tabUpload" class="tab-btn hidden whitespace-nowrap px-4 py-2.5 text-xs sm:text-sm font-bold rounded-t-xl border-b-2 cursor-pointer items-center gap-1.5">
+          <i data-lucide="database" class="w-3.5 h-3.5"></i> Daily Raw Upload
+        </button>
+      </div>
+
+      <div id="tab-area" class="p-2.5 sm:p-4"></div>
+    </section>
+
+  </main>
+
+  <script>
+    const INITIAL_DATA = [{"leadId": "44848", "customer": "MW Fashion//RUSTAM KHAN//JEWA KHATOON", "mobile": "9956777667", "company": "Udyam Launchpad", "agent": "Ayushi Tiwari", "product": "Loan Application Registration Process", "process": "Doc Collection", "disposition": "Service Pending", "subDisposition": "Pending at Customer End", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 0, "remarks": "Ayushi//outbond//5 dec//vssy//tailor//cst said call back 1:30 pm", "created": "02 Dec 2026, 06:16 pm", "assignedDate": "03 Dec 2026, 10:47 am", "completedDate": "", "leadKey": "u_user_22834"}, {"leadId": "30031", "customer": "Aditay", "mobile": "9728975030", "company": "Gramodyam", "agent": "Harsh Vardhan", "product": "Psychometric Test", "process": "Psychometric Test", "disposition": "Service Completed", "subDisposition": "Psychometric completed", "overallCompleted": "Yes", "etaOverdue": "No", "notConnected": 0, "remarks": "completed", "created": "01 Nov 2026, 02:55 pm", "assignedDate": "02 Nov 2026, 12:48 pm", "completedDate": "02 Nov 2026, 12:48 pm", "leadKey": "u_user_14383"}, {"leadId": "45063", "customer": "Mahendra Kumar Vishwakrma", "mobile": "7007951429", "company": "CM Yuva", "agent": "Ankita Yadav", "product": "Loan Application Submission process", "process": "Doc Collection", "disposition": "Service Pending", "subDisposition": "Pending at Customer End", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 0, "remarks": "ankita /  out bound / doc. pending / shared within 4-5 days", "created": "03 Dec 2026, 12:18 pm", "assignedDate": "04 Dec 2026, 01:25 pm", "completedDate": "", "leadKey": "u_user_18630"}, {"leadId": "31419", "customer": "Ajay Kumar", "mobile": "6388859874", "company": "CM Yuva", "agent": "Suyash Yadav", "product": "Customized Bankable Project Reports", "process": "Custom and Project Report Delivery", "disposition": "Service Completed", "subDisposition": "Report Delivered", "overallCompleted": "Yes", "etaOverdue": "No", "notConnected": 0, "remarks": "Suyash// connect on whatspp // dpr requested done", "created": "03 Nov 2026, 04:59 am", "assignedDate": "03 Nov 2026, 06:24 am", "completedDate": "18 Dec 2026, 11:19 am", "leadKey": "u_user_13342"}, {"leadId": "34772", "customer": "kishan dwivedi", "mobile": "7827915021", "company": "CM Yuva", "agent": "Pragya", "product": "Udyam Registration", "process": "Registration Doc Collection", "disposition": "Service Pending", "subDisposition": "Pending at Customer End", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 3, "remarks": "pragya//outbound// 27 nov//call back @4 pm", "created": "05 Nov 2026, 04:59 am", "assignedDate": "05 Nov 2026, 06:17 am", "completedDate": "", "leadKey": "u_user_15559"}, {"leadId": "26267", "customer": "Neeraj Chaudhary", "mobile": "9871411116", "company": "UPTEX MITRA", "agent": "", "product": "Consultation-Incubation", "process": "Standard Process", "disposition": "Product Activated Without Payment", "subDisposition": "", "overallCompleted": "No", "etaOverdue": "No", "notConnected": 0, "remarks": "", "created": "29 Oct 2026, 05:45 am", "assignedDate": "", "completedDate": "", "leadKey": "u_user_13422"}, {"leadId": "46524", "customer": "shivam", "mobile": "9793101438", "company": "CM Yuva", "agent": "Ajay Sinha", "product": "Udyam Registration", "process": "Registration Doc Collection", "disposition": "Service In Progress", "subDisposition": "", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 4, "remarks": "AJAY // 10 DECEMBER // OUTBOUND// WELCOME CALL NOT DONE //  CALL NOT PICKED", "created": "07 Dec 2026, 09:03 am", "assignedDate": "07 Dec 2026, 10:16 am", "completedDate": "", "leadKey": "u_user_24175"}, {"leadId": "5657", "customer": "Muthukumaran Nataraj", "mobile": "9003350841", "company": "Gramodyam", "agent": "Vasu Tiwari", "product": "Enrollment", "process": "Aadhaar", "disposition": "Service Pending", "subDisposition": "Cust Not Connected", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 0, "remarks": "call not picked", "created": "26 Sept 2026, 03:39 am", "assignedDate": "26 Sept 2026, 05:01 am", "completedDate": "", "leadKey": "u_user_7692"}, {"leadId": "50649", "customer": "deepak", "mobile": "6386841073", "company": "CM Yuva", "agent": "", "product": "Customized Bankable Project Reports", "process": "Standard Process", "disposition": "Product Activated Without Payment", "subDisposition": "", "overallCompleted": "No", "etaOverdue": "No", "notConnected": 0, "remarks": "", "created": "16 Dec 2026, 11:17 am", "assignedDate": "", "completedDate": "", "leadKey": "u_user_26979"}, {"leadId": "36302", "customer": "Ranjeet Singh", "mobile": "9936235224", "company": "CM Yuva", "agent": "Saurabh Kumar", "product": "Loan Application Submission process", "process": "Welcome Call", "disposition": "Service Pending", "subDisposition": "Call Disconnected by User", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 0, "remarks": "improper response // Saurabh", "created": "11 Nov 2026, 07:24 am", "assignedDate": "12 Nov 2026, 10:31 am", "completedDate": "", "leadKey": "u_user_16655"}, {"leadId": "35130", "customer": "Avinash Kumar", "mobile": "6395154050", "company": "CM Yuva", "agent": "Saurabh Verma", "product": "Supplier Connect", "process": "Welcome Call", "disposition": "Service Pending", "subDisposition": "PNP", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 0, "remarks": "PNP", "created": "05 Nov 2026, 12:04 pm", "assignedDate": "28 Nov 2026, 11:45 am", "completedDate": "", "leadKey": "u_user_15757"}, {"leadId": "8287", "customer": "Hashmi bano", "mobile": "9140208651", "company": "Gramodyam", "agent": "Vasu Tiwari", "product": "Enrollment", "process": "Aadhaar", "disposition": "Service Completed", "subDisposition": "Aadhaar uploaded", "overallCompleted": "Yes", "etaOverdue": "No", "notConnected": 0, "remarks": "done", "created": "29 Sept 2026, 10:35 am", "assignedDate": "06 Oct 2026, 06:23 am", "completedDate": "17 Dec 2026, 06:20 pm", "leadKey": "u_user_8131"}, {"leadId": "37184", "customer": "JYOTI", "mobile": "9026264350", "company": "CM Yuva", "agent": "Saurabh Verma", "product": "Supplier Connect", "process": "Relevant Supplier Identified", "disposition": "PNP", "subDisposition": "", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 0, "remarks": "not required", "created": "13 Nov 2026, 11:21 am", "assignedDate": "28 Nov 2026, 11:27 am", "completedDate": "", "leadKey": "u_user_17163"}, {"leadId": "43191", "customer": "Jitu naik", "mobile": "7873131381", "company": "Gramodyam", "agent": "Vasu Tiwari", "product": "Enrollment", "process": "Aadhaar", "disposition": "Service Completed", "subDisposition": "Aadhaar uploaded", "overallCompleted": "Yes", "etaOverdue": "No", "notConnected": 2, "remarks": "phone not picked - adhaar uploaded", "created": "28 Nov 2026, 11:50 am", "assignedDate": "02 Dec 2026, 11:30 am", "completedDate": "08 Dec 2026, 12:25 pm", "leadKey": "u_user_21568"}, {"leadId": "45699", "customer": "Surendra", "mobile": "7042128220", "company": "CM Yuva", "agent": "", "product": "Udyam Registration", "process": "Standard Process", "disposition": "", "subDisposition": "", "overallCompleted": "No", "etaOverdue": "No", "notConnected": 0, "remarks": "", "created": "04 Dec 2026, 04:38 pm", "assignedDate": "", "completedDate": "", "leadKey": "u_user_23469"}, {"leadId": "26671", "customer": "SUSHEEL", "mobile": "9026548509", "company": "CM Yuva", "agent": "Anjali Verma", "product": "Customized Bankable Project Reports", "process": "Doc Collection", "disposition": "Service Pending", "subDisposition": "Pending at Customer End", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 0, "remarks": "Anjali / outbound / quotation pending / garments manuf", "created": "29 Oct 2026, 11:28 am", "assignedDate": "29 Oct 2026, 12:02 pm", "completedDate": "", "leadKey": "u_user_13323"}, {"leadId": "46497", "customer": "Mukesh Kumar", "mobile": "8265988171", "company": "Gramodyam", "agent": "Anushka Verma", "product": "Enrollment", "process": "Aadhaar", "disposition": "Service Pending", "subDisposition": "PNP", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 0, "remarks": "pnp", "created": "06 Dec 2026, 11:43 pm", "assignedDate": "07 Dec 2026, 02:54 pm", "completedDate": "", "leadKey": "u_user_24145"}, {"leadId": "38518", "customer": "MUSTAK AHMAD", "mobile": "7704982386", "company": "Udyam Launchpad", "agent": "Pragya Singh", "product": "GST Registration", "process": "Application Filing", "disposition": "Not required", "subDisposition": "Already Exists", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 0, "remarks": "pragya//outbound// 1Dec // gst  registration // welcome call // cst already exist", "created": "17 Nov 2026, 02:36 pm", "assignedDate": "01 Dec 2026, 11:20 am", "completedDate": "", "leadKey": "u_user_18089"}, {"leadId": "24872", "customer": "Pushpendra pal", "mobile": "9105343386", "company": "CM Yuva", "agent": "Shaloo Verma", "product": "Udyam Registration", "process": "Registration Doc Collection", "disposition": "Service Pending", "subDisposition": "Cust Not Connected", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 6, "remarks": "shaloo // 17/12/26// outbound // Udyam registration // document collection //call disconnect by cx", "created": "27 Oct 2026, 03:39 am", "assignedDate": "27 Oct 2026, 04:36 am", "completedDate": "", "leadKey": "u_user_12920"}, {"leadId": "41521", "customer": "Shani Verma", "mobile": "7318404744", "company": "CM Yuva", "agent": "Saurabh Kumar", "product": "Loan Application Submission process", "process": "Doc Collection", "disposition": "Service In Progress", "subDisposition": "", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 0, "remarks": "guided to share user id & password // cst will cb  after getting  it  // Saurabh", "created": "24 Nov 2026, 01:08 pm", "assignedDate": "25 Nov 2026, 11:21 am", "completedDate": "", "leadKey": "u_user_20372"}, {"leadId": "45044", "customer": "saurabh kumar", "mobile": "8960749438", "company": "CM Yuva", "agent": "Ankita Yadav", "product": "Customized Bankable Project Reports", "process": "Welcome Call", "disposition": "Service In Progress", "subDisposition": "PNP", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 0, "remarks": "Ankita / out bound / pnp", "created": "03 Dec 2026, 11:55 am", "assignedDate": "03 Dec 2026, 11:56 am", "completedDate": "", "leadKey": "u_user_22985"}, {"leadId": "42584", "customer": "Rajeshwari kushwaha", "mobile": "7084791735", "company": "Udyam Launchpad", "agent": "Pragya Singh", "product": "GST Registration", "process": "Registration Doc Collection", "disposition": "Service In Progress", "subDisposition": "Cust Not Connected", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 1, "remarks": "pragya // outbound// 8dec// gst registration // welcome call // pnp", "created": "26 Nov 2026, 04:54 pm", "assignedDate": "01 Dec 2026, 11:19 am", "completedDate": "", "leadKey": "u_user_14411"}, {"leadId": "45597", "customer": "Shivkant", "mobile": "9027493390", "company": "CM Yuva", "agent": "Saurabh Kumar", "product": "Customized Bankable Project Reports", "process": "Doc Collection", "disposition": "Service In Progress", "subDisposition": "", "overallCompleted": "No", "etaOverdue": "No", "notConnected": 1, "remarks": "pnp // Saurabh", "created": "04 Dec 2026, 02:32 pm", "assignedDate": "05 Dec 2026, 10:23 am", "completedDate": "", "leadKey": "u_user_14536"}, {"leadId": "36031", "customer": "Ibrahim Khan", "mobile": "9918668407", "company": "CM Yuva", "agent": "Dhirendra Singh", "product": "Supplier Connect", "process": "Welcome Call", "disposition": "Service Pending", "subDisposition": "Call Disconnected by User", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 0, "remarks": "Call end customer side", "created": "10 Nov 2026, 08:04 am", "assignedDate": "28 Nov 2026, 11:56 am", "completedDate": "", "leadKey": "u_user_16475"}, {"leadId": "48489", "customer": "sourav", "mobile": "9034691063", "company": "Gramodyam", "agent": "Vasu Tiwari", "product": "Enrollment", "process": "Aadhaar", "disposition": "Service Pending", "subDisposition": "PNP", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 0, "remarks": "PNP", "created": "11 Dec 2026, 11:41 am", "assignedDate": "11 Dec 2026, 05:21 pm", "completedDate": "", "leadKey": "u_user_25537"}, {"leadId": "1628", "customer": "Prabhat Purwar", "mobile": "8899345457", "company": "IID", "agent": "", "product": "Udyam Registration", "process": "Standard Process", "disposition": "Product Activated With Payment Confirmation", "subDisposition": "", "overallCompleted": "No", "etaOverdue": "No", "notConnected": 0, "remarks": "", "created": "22 Sept 2026, 11:00 am", "assignedDate": "", "completedDate": "", "leadKey": "u_user_7197"}, {"leadId": "51230", "customer": "MANOJ VILAS GHADGE", "mobile": "9975191807", "company": "CM Yuva", "agent": "Rupali Mishra", "product": "Udyam Registration", "process": "Registration Doc Collection", "disposition": "Service In Progress", "subDisposition": "", "overallCompleted": "No", "etaOverdue": "No", "notConnected": 5, "remarks": "Rupali // 18 Dec // outbond // udyam registration // welcome call not done  // pnp", "created": "17 Dec 2026, 01:23 pm", "assignedDate": "17 Dec 2026, 01:26 pm", "completedDate": "", "leadKey": "u_user_27377"}, {"leadId": "30581", "customer": "ramkhilavan maurya", "mobile": "9918431543", "company": "Udyam Launchpad", "agent": "Rupali Mishra", "product": "Udyam Registration", "process": "Registration Certificate Delivery", "disposition": "Service Completed", "subDisposition": "Certificates Delivered", "overallCompleted": "Yes", "etaOverdue": "No", "notConnected": 0, "remarks": "Rupali // 03  November // outbound // udyam  Ragistration // certificate deliverd to customer via WhatsApp", "created": "02 Nov 2026, 08:25 am", "assignedDate": "02 Nov 2026, 08:28 am", "completedDate": "03 Nov 2026, 05:31 am", "leadKey": "u_user_14526"}, {"leadId": "49833", "customer": "Vedant Sandeep Kadlag", "mobile": "8888383294", "company": "Gramodyam", "agent": "Vasu Tiwari", "product": "Counselling", "process": "Counselling", "disposition": "Service Pending", "subDisposition": "Counselling Scheduled", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 0, "remarks": "ask cust to  schedule counselling via portal", "created": "14 Dec 2026, 02:58 pm", "assignedDate": "14 Dec 2026, 02:58 pm", "completedDate": "", "leadKey": "u_user_25529"}, {"leadId": "35495", "customer": "Naseem Ansaree", "mobile": "8115071625", "company": "CM Yuva", "agent": "Saurabh Kumar", "product": "Customized Bankable Project Reports", "process": "Custom and Project Report Delivery", "disposition": "Service Completed", "subDisposition": "Report Delivered", "overallCompleted": "Yes", "etaOverdue": "No", "notConnected": 0, "remarks": "DPR-20261107-0017 //  DPR  prepared  //  Saurabh", "created": "07 Nov 2026, 05:58 am", "assignedDate": "07 Nov 2026, 05:58 am", "completedDate": "12 Nov 2026, 08:28 am", "leadKey": "u_user_13472"}, {"leadId": "21121", "customer": "Santosh Gaur", "mobile": "9810996535", "company": "Gramodyam", "agent": "Harsh Vardhan", "product": "Enrollment", "process": "Aadhaar", "disposition": "Service Rejected", "subDisposition": "Rejected", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 0, "remarks": "cst is not intrested and have a connetion with IID", "created": "19 Oct 2026, 12:30 pm", "assignedDate": "19 Oct 2026, 12:34 pm", "completedDate": "", "leadKey": "u_user_366"}, {"leadId": "35006", "customer": "Vikas sharma", "mobile": "9810750769", "company": "Gramodyam", "agent": "Harsh Vardhan", "product": "CIBIL", "process": "CIBIL", "disposition": "Service Completed", "subDisposition": "CIBIL Uploaded", "overallCompleted": "Yes", "etaOverdue": "No", "notConnected": 0, "remarks": "completed", "created": "05 Nov 2026, 08:59 am", "assignedDate": "11 Nov 2026, 06:32 am", "completedDate": "26 Nov 2026, 03:37 pm", "leadKey": "u_user_9334"}, {"leadId": "34131", "customer": "Amit Kumar", "mobile": "8853570056", "company": "IID", "agent": "", "product": "GST Registration", "process": "Standard Process", "disposition": "", "subDisposition": "", "overallCompleted": "No", "etaOverdue": "No", "notConnected": 0, "remarks": "", "created": "04 Nov 2026, 09:18 am", "assignedDate": "", "completedDate": "", "leadKey": "u_user_15335"}, {"leadId": "34572", "customer": "Prithviraj", "mobile": "9307661445", "company": "Gramodyam", "agent": "Harsh Vardhan", "product": "Enrollment", "process": "Aadhaar", "disposition": "Service Pending", "subDisposition": "Cust Not Connected", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 0, "remarks": "cdc", "created": "04 Nov 2026, 11:54 am", "assignedDate": "04 Nov 2026, 12:15 pm", "completedDate": "", "leadKey": "u_user_15452"}, {"leadId": "48413", "customer": "Kamlesh Kumar", "mobile": "9458217958", "company": "CM Yuva", "agent": "Shagun Kashyap", "product": "Udyam Registration", "process": "Registration Doc Collection", "disposition": "Service In Progress", "subDisposition": "Cust Not Connected", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 8, "remarks": "shagun // outbound // 17-dec // busy", "created": "11 Dec 2026, 07:56 am", "assignedDate": "11 Dec 2026, 10:38 am", "completedDate": "", "leadKey": "u_user_25484"}, {"leadId": "33556", "customer": "Sri Varun Mishra", "mobile": "9382476060", "company": "IID", "agent": "Neha Kumari", "product": "Supplier Connect", "process": "Welcome Call", "disposition": "Service Pending", "subDisposition": "Cust Not Connected", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 0, "remarks": "pnp", "created": "04 Nov 2026, 06:33 am", "assignedDate": "04 Nov 2026, 06:38 am", "completedDate": "", "leadKey": "u_user_15217"}, {"leadId": "14899", "customer": "Dinesh G", "mobile": "9895401800", "company": "Gramodyam", "agent": "Naman Kumar Gola", "product": "Enrollment", "process": "Aadhaar", "disposition": "Service Pending", "subDisposition": "Cust Not Connected", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 0, "remarks": "9 oct / Not connected9 oct / Not connected/ 10 oct not connected/ 12 oct / Not connected/ 14 oct /Not connected", "created": "09 Oct 2026, 02:24 am", "assignedDate": "09 Oct 2026, 05:07 am", "completedDate": "", "leadKey": "u_user_9288"}, {"leadId": "50635", "customer": "Ziyaurrehman", "mobile": "8006882019", "company": "CM Yuva", "agent": "", "product": "Udyam Registration", "process": "Standard Process", "disposition": "", "subDisposition": "", "overallCompleted": "No", "etaOverdue": "No", "notConnected": 0, "remarks": "", "created": "16 Dec 2026, 11:01 am", "assignedDate": "", "completedDate": "", "leadKey": "u_user_26968"}, {"leadId": "51597", "customer": "ranjana", "mobile": "9555527576", "company": "CM Yuva", "agent": "Falak Afreen", "product": "Udyam Registration", "process": "Welcome Call", "disposition": "Service Completed", "subDisposition": "Cust Deny", "overallCompleted": "Yes", "etaOverdue": "No", "notConnected": 0, "remarks": "Falak //  18December// outbound // udyam Ragistrationn // welcome call not done // cust deny", "created": "18 Dec 2026, 11:57 am", "assignedDate": "18 Dec 2026, 11:57 am", "completedDate": "18 Dec 2026, 05:35 pm", "leadKey": "u_user_27648"}, {"leadId": "20892", "customer": "Samreen", "mobile": "7900786654", "company": "CM Yuva", "agent": "Saurabh Kumar", "product": "Loan Application Submission process", "process": "Doc Collection", "disposition": "Service In Progress", "subDisposition": "", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 0, "remarks": "guided to share all documents  // submission  pending // Saurabh", "created": "19 Oct 2026, 10:45 am", "assignedDate": "19 Oct 2026, 11:39 am", "completedDate": "", "leadKey": "u_user_11509"}, {"leadId": "22515", "customer": "Laxmi Mishra", "mobile": "8953246657", "company": "Udyam Launchpad", "agent": "Neha Kumari", "product": "Supplier Connect", "process": "Welcome Call", "disposition": "Service Pending", "subDisposition": "Counselling Scheduled", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 0, "remarks": "Udyam registration and fund requirement ( 30 Lakh )", "created": "23 Oct 2026, 06:07 am", "assignedDate": "23 Oct 2026, 01:00 pm", "completedDate": "", "leadKey": "u_user_12160"}, {"leadId": "4190", "customer": "Praveen ashok kemplingannaver", "mobile": "9591527874", "company": "Gramodyam", "agent": "Naman Kumar Gola", "product": "Enrollment", "process": "Aadhaar", "disposition": "Service Pending", "subDisposition": "Cust Not Connected", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 0, "remarks": "Naman//24sep// outbond// Not connected//cust not connected //28 sep//cx voice is not coming properly in the middlew of t", "created": "24 Sept 2026, 08:24 am", "assignedDate": "24 Sept 2026, 08:33 am", "completedDate": "", "leadKey": "u_user_7478"}, {"leadId": "43742", "customer": "Trilok Bisht", "mobile": "9105074797", "company": "Gramodyam", "agent": "Rakshita Bhardwaj", "product": "Enrollment", "process": "Welcome Call", "disposition": "Service Pending", "subDisposition": "PNP", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 1, "remarks": "PNP", "created": "30 Nov 2026, 02:09 pm", "assignedDate": "02 Dec 2026, 12:50 pm", "completedDate": "", "leadKey": "u_user_22204"}, {"leadId": "16908", "customer": "Ankit kumar tiwari", "mobile": "9151525294", "company": "Udyam Launchpad", "agent": "", "product": "Loan Application Registration Process", "process": "Standard Process", "disposition": "", "subDisposition": "", "overallCompleted": "No", "etaOverdue": "No", "notConnected": 0, "remarks": "", "created": "13 Oct 2026, 06:29 am", "assignedDate": "", "completedDate": "", "leadKey": "u_user_14592"}, {"leadId": "40552", "customer": "Pankaj Yadav", "mobile": "9027370568", "company": "CM Yuva", "agent": "Saurabh Kumar", "product": "Customized Bankable Project Reports", "process": "Custom and Project Report Delivery", "disposition": "Service Completed", "subDisposition": "Report Delivered", "overallCompleted": "Yes", "etaOverdue": "No", "notConnected": 0, "remarks": "Switch off //  DPR prepared // Saurabh", "created": "21 Nov 2026, 04:09 pm", "assignedDate": "21 Nov 2026, 05:11 pm", "completedDate": "07 Dec 2026, 05:27 pm", "leadKey": "u_user_19612"}, {"leadId": "40268", "customer": "Dharmveer", "mobile": "7417261105", "company": "CM Yuva", "agent": "Kalash Singh", "product": "Customized Bankable Project Reports", "process": "Custom and Project Report Delivery", "disposition": "Service In Progress", "subDisposition": "", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 0, "remarks": "kalash // outbound // project report requested done , ivr transfer done , webinar pich", "created": "21 Nov 2026, 10:31 am", "assignedDate": "24 Nov 2026, 12:52 pm", "completedDate": "", "leadKey": "u_user_19403"}, {"leadId": "36791", "customer": "Deepak Saroj", "mobile": "9682428831", "company": "CM Yuva", "agent": "Saurabh Kumar", "product": "Customized Bankable Project Reports", "process": "Custom and Project Report Delivery", "disposition": "Service Completed", "subDisposition": "Report Delivered", "overallCompleted": "Yes", "etaOverdue": "No", "notConnected": 0, "remarks": "DPR prepared // Saurabh", "created": "12 Nov 2026, 01:27 pm", "assignedDate": "12 Nov 2026, 03:22 pm", "completedDate": "18 Dec 2026, 11:12 am", "leadKey": "u_user_16728"}, {"leadId": "17643", "customer": "Prassenna", "mobile": "8825777298", "company": "Gramodyam", "agent": "Vasu Tiwari", "product": "Enrollment", "process": "Aadhaar", "disposition": "Service Pending", "subDisposition": "Cust Not Connected", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 0, "remarks": "call not connect", "created": "13 Oct 2026, 07:14 pm", "assignedDate": "14 Oct 2026, 09:56 am", "completedDate": "", "leadKey": "u_user_10340"}, {"leadId": "39254", "customer": "Haseen", "mobile": "9050084986", "company": "CM Yuva", "agent": "Deepika Dixit", "product": "Udyam Registration", "process": "Registration Doc Collection", "disposition": "Service Pending", "subDisposition": "Cust Not Connected", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 4, "remarks": "Deepika // 02 Dec // outbond // udyam registration // document collection // pnp", "created": "18 Nov 2026, 08:10 pm", "assignedDate": "19 Nov 2026, 11:34 am", "completedDate": "", "leadKey": "u_user_18661"}, {"leadId": "36634", "customer": "RAJESH GUPTA", "mobile": "8918237102", "company": "IID", "agent": "", "product": "Industrial Expert Connect", "process": "Standard Process", "disposition": "", "subDisposition": "", "overallCompleted": "No", "etaOverdue": "No", "notConnected": 0, "remarks": "", "created": "12 Nov 2026, 11:16 am", "assignedDate": "", "completedDate": "", "leadKey": "u_user_16824"}, {"leadId": "46893", "customer": "Gayatri Devi", "mobile": "9718017180", "company": "CM Yuva", "agent": "", "product": "Udyam Registration", "process": "Standard Process", "disposition": "", "subDisposition": "", "overallCompleted": "No", "etaOverdue": "No", "notConnected": 0, "remarks": "", "created": "08 Dec 2026, 04:09 am", "assignedDate": "", "completedDate": "", "leadKey": "u_user_24462"}, {"leadId": "47172", "customer": "Anil Singh", "mobile": "6397505412", "company": "Gramodyam", "agent": "Rakshita Bhardwaj", "product": "Psychometric Test", "process": "Psychometric Test", "disposition": "Service Completed", "subDisposition": "Psychometric completed", "overallCompleted": "Yes", "etaOverdue": "No", "notConnected": 0, "remarks": "DONE", "created": "08 Dec 2026, 02:44 pm", "assignedDate": "08 Dec 2026, 02:44 pm", "completedDate": "18 Dec 2026, 03:14 pm", "leadKey": "u_user_23903"}, {"leadId": "38810", "customer": "हंसराज बेनीवाल", "mobile": "9672854828", "company": "Gramodyam", "agent": "Harsh Vardhan", "product": "Enrollment", "process": "Aadhaar", "disposition": "Service Completed", "subDisposition": "Aadhaar uploaded", "overallCompleted": "Yes", "etaOverdue": "No", "notConnected": 0, "remarks": "aadhar completed", "created": "17 Nov 2026, 08:31 pm", "assignedDate": "18 Nov 2026, 10:13 am", "completedDate": "12 Dec 2026, 05:46 pm", "leadKey": "u_user_18334"}, {"leadId": "17391", "customer": "Mahesh Babu Balagonda", "mobile": "9611825120", "company": "Gramodyam", "agent": "Vasu Tiwari", "product": "Counselling", "process": "Counselling", "disposition": "Service Completed", "subDisposition": "Counselling done/ Industry Finalized", "overallCompleted": "Yes", "etaOverdue": "No", "notConnected": 0, "remarks": "done", "created": "13 Oct 2026, 09:52 am", "assignedDate": "13 Oct 2026, 09:52 am", "completedDate": "13 Oct 2026, 10:27 am", "leadKey": "u_user_10086"}, {"leadId": "48915", "customer": "Shivani Singh", "mobile": "8266892683", "company": "CM Yuva", "agent": "", "product": "Customized Bankable Project Reports", "process": "Standard Process", "disposition": "Product Activated Without Payment", "subDisposition": "", "overallCompleted": "No", "etaOverdue": "No", "notConnected": 0, "remarks": "", "created": "12 Dec 2026, 11:15 am", "assignedDate": "", "completedDate": "", "leadKey": "u_user_25821"}, {"leadId": "42445", "customer": "ANAND PANDEY", "mobile": "9455851201", "company": "CM Yuva", "agent": "", "product": "Udyam Registration", "process": "Standard Process", "disposition": "Product Activated Without Payment", "subDisposition": "", "overallCompleted": "No", "etaOverdue": "No", "notConnected": 0, "remarks": "", "created": "26 Nov 2026, 02:16 pm", "assignedDate": "", "completedDate": "", "leadKey": "u_user_19465"}, {"leadId": "35027", "customer": "Abdul Hameed", "mobile": "9994038256", "company": "Gramodyam", "agent": "Naman Kumar Gola", "product": "Enrollment", "process": "Aadhaar", "disposition": "Service Pending", "subDisposition": "Aadhaar Pending", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 0, "remarks": "cx bol rha ki 15 din baad aadhaar upload krengei complete isko", "created": "05 Nov 2026, 09:05 am", "assignedDate": "05 Nov 2026, 10:58 am", "completedDate": "", "leadKey": "u_user_15695"}, {"leadId": "38377", "customer": "Rajesh Kumar", "mobile": "7838710357", "company": "CM Yuva", "agent": "Saurabh Verma", "product": "Supplier Connect", "process": "Welcome Call", "disposition": "Service Pending", "subDisposition": "PNP", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 0, "remarks": "PNP", "created": "17 Nov 2026, 11:04 am", "assignedDate": "28 Nov 2026, 11:21 am", "completedDate": "", "leadKey": "u_user_17992"}, {"leadId": "17780", "customer": "Divyansh", "mobile": "9458403871", "company": "CM Yuva", "agent": "Kalash Singh", "product": "Loan Application Submission process", "process": "Submission Filling", "disposition": "Service Completed", "subDisposition": "Final Submission Done", "overallCompleted": "Yes", "etaOverdue": "No", "notConnected": 0, "remarks": "kalash // outbound // completion done // 25263420511698", "created": "14 Oct 2026, 05:43 am", "assignedDate": "14 Oct 2026, 05:43 am", "completedDate": "14 Oct 2026, 06:07 am", "leadKey": "u_user_10498"}, {"leadId": "47477", "customer": "NEETU PATEL//Dharmendra", "mobile": "9415565067", "company": "CM Yuva", "agent": "Shaloo Verma", "product": "Udyam Registration", "process": "Application Filing", "disposition": "Not required", "subDisposition": "Already Exists", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 1, "remarks": "shaloo //09-Dec-26// outbound // Udyam registration // welcome call not done/// cx said already has an Udyam certificate", "created": "09 Dec 2026, 10:15 am", "assignedDate": "09 Dec 2026, 10:23 am", "completedDate": "", "leadKey": "u_user_24865"}, {"leadId": "38815", "customer": "Abhinav Shukla", "mobile": "8381840601", "company": "CM Yuva", "agent": "Pragya", "product": "Udyam Registration", "process": "Registration Doc Collection", "disposition": "Service Pending", "subDisposition": "Cust Not Connected", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 5, "remarks": "pragya//outbound//28 nov// welcome call pending // busy", "created": "17 Nov 2026, 08:48 pm", "assignedDate": "18 Nov 2026, 11:05 am", "completedDate": "", "leadKey": "u_user_18339"}, {"leadId": "51311", "customer": "Sonakshi", "mobile": "8340200347", "company": "Gramodyam", "agent": "Harsh Vardhan", "product": "Enrollment", "process": "Aadhaar", "disposition": "Service Completed", "subDisposition": "PNP", "overallCompleted": "Yes", "etaOverdue": "No", "notConnected": 0, "remarks": "aadhar completed, pnp", "created": "17 Dec 2026, 03:10 pm", "assignedDate": "17 Dec 2026, 04:03 pm", "completedDate": "18 Dec 2026, 12:08 pm", "leadKey": "u_user_27441"}, {"leadId": "20389", "customer": "Komal", "mobile": "6378896459", "company": "Udyam Launchpad", "agent": "Rupali Mishra", "product": "Udyam Registration", "process": "Application Filing", "disposition": "Not required", "subDisposition": "Already Exists", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 0, "remarks": "Ruchi//21 Oct//Outbound/Udyam Adhar Registration Process//Welcome call done//customer has a Udyam registration and has r", "created": "18 Oct 2026, 04:32 am", "assignedDate": "24 Oct 2026, 06:49 am", "completedDate": "", "leadKey": "u_user_11286"}, {"leadId": "43094", "customer": "YASHWANT SINGH GOUR", "mobile": "7869928242", "company": "Gramodyam", "agent": "Vasu Tiwari", "product": "Enrollment", "process": "Aadhaar", "disposition": "Service Pending", "subDisposition": "Cust Not Connected", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 1, "remarks": "call not picked", "created": "27 Nov 2026, 09:41 pm", "assignedDate": "28 Nov 2026, 01:08 pm", "completedDate": "", "leadKey": "u_user_21485"}, {"leadId": "15685", "customer": "Yuvraj", "mobile": "8400003289", "company": "CM Yuva", "agent": "FAIZ", "product": "Udyam Registration", "process": "Application Filing", "disposition": "Service Pending", "subDisposition": "Cust Not Connected", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 1, "remarks": "Aadhaar services are currently down. As a result, registration on the Udyam Portal is temporarily unavailable. Inconveni", "created": "10 Oct 2026, 05:44 am", "assignedDate": "16 Oct 2026, 11:09 am", "completedDate": "", "leadKey": "u_user_9505"}, {"leadId": "32301", "customer": "Shweta Sareen", "mobile": "8796815341", "company": "IID", "agent": "Tripti Gupta", "product": "Customized Bankable Project Reports", "process": "Welcome Call", "disposition": "Service Pending", "subDisposition": "Cust Not Connected", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 7, "remarks": "incoming not available from many days", "created": "03 Nov 2026, 11:03 am", "assignedDate": "26 Nov 2026, 05:23 pm", "completedDate": "", "leadKey": "u_user_14944"}, {"leadId": "37979", "customer": "Hayat ali", "mobile": "8887515472", "company": "Udyam Launchpad", "agent": "Rupali Mishra", "product": "Udyam Registration", "process": "Registration Doc Collection", "disposition": "Service In Progress", "subDisposition": "Cust Not Connected", "overallCompleted": "No", "etaOverdue": "No", "notConnected": 3, "remarks": "Rupali //  18 december  // outbound // udyam  Ragistrationn // pnp", "created": "16 Nov 2026, 10:52 am", "assignedDate": "16 Nov 2026, 01:28 pm", "completedDate": "", "leadKey": "u_user_17742"}, {"leadId": "42347", "customer": "GAURAV", "mobile": "9519608000", "company": "Udyam Launchpad", "agent": "Gyan Prakash", "product": "Business Counselling", "process": "Counselling", "disposition": "Service Completed", "subDisposition": "Cust Not Connected", "overallCompleted": "Yes", "etaOverdue": "No", "notConnected": 2, "remarks": "PNP 3", "created": "26 Nov 2026, 12:17 pm", "assignedDate": "11 Dec 2026, 01:08 pm", "completedDate": "02 Dec 2026, 10:41 am", "leadKey": "u_user_20981"}, {"leadId": "37821", "customer": "Raviansh Singh", "mobile": "9554241189", "company": "Gramodyam", "agent": "Naman Kumar Gola", "product": "Enrollment", "process": "Aadhaar", "disposition": "Service Pending", "subDisposition": "Aadhaar Pending", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 0, "remarks": "cx bol rha h ki call back krunga  mei", "created": "15 Nov 2026, 09:39 am", "assignedDate": "16 Nov 2026, 05:07 pm", "completedDate": "", "leadKey": "u_user_17599"}, {"leadId": "8090", "customer": "ran singh", "mobile": "9935479725", "company": "CM Yuva", "agent": "Anjali Verma", "product": "Supplier Connect", "process": "Relevant Supplier Identified", "disposition": "Not required", "subDisposition": "Customer Unresponsive", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 0, "remarks": "Call Not connected/busy/Call Not connected/Call Not connected  Anjali / outbound / busy", "created": "29 Sept 2026, 07:12 am", "assignedDate": "27 Oct 2026, 01:10 pm", "completedDate": "", "leadKey": "u_user_9652"}, {"leadId": "14972", "customer": "Ajay Kumar", "mobile": "9454603247", "company": "CM Yuva", "agent": "FAIZ", "product": "Udyam Registration", "process": "Application Filing", "disposition": "Not required", "subDisposition": "Already Exists", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 0, "remarks": "faiz/outbound/cm yuva /udyam reg /welcome call done /customer udyam reg already have", "created": "09 Oct 2026, 04:37 am", "assignedDate": "09 Oct 2026, 05:19 am", "completedDate": "", "leadKey": "u_user_9301"}, {"leadId": "39659", "customer": "Janardan Trivedi", "mobile": "9911814097", "company": "CM Yuva", "agent": "Dhirendra Singh", "product": "Supplier Connect", "process": "Welcome Call", "disposition": "Service In Progress", "subDisposition": "", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 0, "remarks": "", "created": "19 Nov 2026, 03:38 pm", "assignedDate": "20 Nov 2026, 11:00 am", "completedDate": "", "leadKey": "u_user_18942"}, {"leadId": "42086", "customer": "Omprakash Ram", "mobile": "8252511857", "company": "CM Yuva", "agent": "Pragya Singh", "product": "Udyam Registration", "process": "Application Filing", "disposition": "Not required", "subDisposition": "Already Exists", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 1, "remarks": "pragya // 26 November // outbound // udyam Ragistrationn // welcome call // cst already exist", "created": "25 Nov 2026, 04:51 pm", "assignedDate": "26 Nov 2026, 10:40 am", "completedDate": "", "leadKey": "u_user_20786"}, {"leadId": "36200", "customer": "Harsh Yadav", "mobile": "9506479840", "company": "CM Yuva", "agent": "Shagun Kashyap", "product": "Udyam Registration", "process": "Registration Certificate Delivery", "disposition": "Service Completed", "subDisposition": "Certificates Delivered", "overallCompleted": "Yes", "etaOverdue": "No", "notConnected": 1, "remarks": "SHAGUN // OUTBOUND //  16-NOV // CERTIFICATES DELIVERED", "created": "11 Nov 2026, 04:09 am", "assignedDate": "12 Nov 2026, 04:45 pm", "completedDate": "16 Nov 2026, 05:18 am", "leadKey": "u_user_16604"}, {"leadId": "791", "customer": "ratnesh rawat", "mobile": "9956331870", "company": "CM Yuva", "agent": "Shaloo Verma", "product": "Udyam Registration", "process": "Registration Doc Collection", "disposition": "Service Pending", "subDisposition": "Hold", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 2, "remarks": "shaloo //08/12/26// outbound // Udyam registration // document collection // the customer wants to put the udyam process", "created": "08 Sept 2026, 07:12 am", "assignedDate": "24 Oct 2026, 07:32 am", "completedDate": "", "leadKey": "u_user_6594"}, {"leadId": "26441", "customer": "Ramjeevan", "mobile": "9198181276", "company": "CM Yuva", "agent": "shailesh trivedi", "product": "Supplier Connect", "process": "Welcome Call", "disposition": "Service In Progress", "subDisposition": "", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 0, "remarks": "", "created": "29 Oct 2026, 07:54 am", "assignedDate": "02 Nov 2026, 06:10 am", "completedDate": "", "leadKey": "u_user_8790"}, {"leadId": "47983", "customer": "ravindra kumar", "mobile": "6387197824", "company": "CM Yuva", "agent": "Rupali Mishra", "product": "Udyam Registration", "process": "Registration Doc Collection", "disposition": "Service In Progress", "subDisposition": "", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 3, "remarks": "Rupali // 12 december // outbound // welcome call not done // busy", "created": "10 Dec 2026, 08:53 am", "assignedDate": "10 Dec 2026, 10:57 am", "completedDate": "", "leadKey": "u_user_25193"}, {"leadId": "50886", "customer": "Bharat srivas", "mobile": "8545925716", "company": "Udyam Launchpad", "agent": "Md Monu", "product": "Loan Application Registration Process", "process": "Welcome Call", "disposition": "Service Pending", "subDisposition": "Pending at Customer End", "overallCompleted": "No", "etaOverdue": "No", "notConnected": 0, "remarks": "Bharat srivas///8545925716 //VSSY//JHANSI//BLACKSMITH///call for registrastion  //cst busy will call back ///MONU", "created": "16 Dec 2026, 03:54 pm", "assignedDate": "17 Dec 2026, 11:33 am", "completedDate": "", "leadKey": "u_user_27133"}, {"leadId": "25088", "customer": "Pavan Panyala", "mobile": "9704124356", "company": "Gramodyam", "agent": "Harsh Vardhan", "product": "Enrollment", "process": "Aadhaar", "disposition": "Service Pending", "subDisposition": "CIBIL Uploaded", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 0, "remarks": "cst said he had already talked with any agent and disconnect the call", "created": "27 Oct 2026, 08:30 am", "assignedDate": "27 Oct 2026, 11:38 am", "completedDate": "", "leadKey": "u_user_13010"}, {"leadId": "31615", "customer": "Dinesh Kumar", "mobile": "8006215879", "company": "CM Yuva", "agent": "Shagun Kashyap", "product": "Udyam Registration", "process": "Registration Certificate Delivery", "disposition": "Service Completed", "subDisposition": "Certificates Delivered", "overallCompleted": "Yes", "etaOverdue": "No", "notConnected": 1, "remarks": "SHAGUN // OUTBOUND // 16-NOV //  CERTIFICATE DELIVERED", "created": "03 Nov 2026, 06:19 am", "assignedDate": "05 Nov 2026, 06:18 am", "completedDate": "16 Nov 2026, 07:46 am", "leadKey": "u_user_14802"}, {"leadId": "11520", "customer": "Bramhanand nishad Bkn", "mobile": "8319536162", "company": "CM Yuva", "agent": "Ajay Sinha", "product": "Udyam Registration", "process": "Application Filing", "disposition": "Not required", "subDisposition": "Customer Unresponsive", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 1, "remarks": "AJAY //  20 NOVEMBER // OUTBOUND// CST NOT RESPONDING // CLOSED AS GUIDED", "created": "04 Oct 2026, 08:32 am", "assignedDate": "24 Oct 2026, 07:25 am", "completedDate": "", "leadKey": "u_user_8721"}, {"leadId": "45397", "customer": "Medicherla Sravya Sri", "mobile": "7416444068", "company": "CM Yuva", "agent": "", "product": "Udyam Registration", "process": "Standard Process", "disposition": "", "subDisposition": "", "overallCompleted": "No", "etaOverdue": "No", "notConnected": 0, "remarks": "", "created": "04 Dec 2026, 08:33 am", "assignedDate": "", "completedDate": "", "leadKey": "u_user_23237"}, {"leadId": "48243", "customer": "Umesh", "mobile": "6387313200", "company": "CM Yuva", "agent": "Suyash Yadav", "product": "Customized Bankable Project Reports", "process": "Custom and Project Report Delivery", "disposition": "Service Completed", "subDisposition": "Report Delivered", "overallCompleted": "Yes", "etaOverdue": "No", "notConnected": 0, "remarks": "suyash// outbound //  pnp but report delivered", "created": "10 Dec 2026, 02:39 pm", "assignedDate": "16 Dec 2026, 10:56 am", "completedDate": "18 Dec 2026, 12:50 pm", "leadKey": "u_user_25361"}, {"leadId": "11522", "customer": "Khusboo Devi", "mobile": "7696959223", "company": "CM Yuva", "agent": "Shagun Kashyap", "product": "Udyam Registration", "process": "Application Filing", "disposition": "Not required", "subDisposition": "Already Exists", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 0, "remarks": "SHAGUN // OUTBOUND // 28-NOV // CUSTOMER ALREADY HAVE UDYAM REGISTRATION .", "created": "04 Oct 2026, 08:45 am", "assignedDate": "24 Oct 2026, 07:29 am", "completedDate": "", "leadKey": "u_user_8723"}, {"leadId": "48911", "customer": "AMAN", "mobile": "7253995828", "company": "CM Yuva", "agent": "Gyan Prakash", "product": "Business Counselling", "process": "Counselling", "disposition": "PNP", "subDisposition": "", "overallCompleted": "No", "etaOverdue": "No", "notConnected": 2, "remarks": "CM Yuva | Business Counselling  // busy multiple time close welcome call", "created": "12 Dec 2026, 11:08 am", "assignedDate": "12 Dec 2026, 11:18 am", "completedDate": "", "leadKey": "u_user_25818"}, {"leadId": "48303", "customer": "Tejas Shankar kangale", "mobile": "7058798563", "company": "CM Yuva", "agent": "", "product": "Udyam Registration", "process": "Standard Process", "disposition": "", "subDisposition": "", "overallCompleted": "No", "etaOverdue": "No", "notConnected": 0, "remarks": "", "created": "10 Dec 2026, 05:01 pm", "assignedDate": "", "completedDate": "", "leadKey": "u_user_25406"}, {"leadId": "22558", "customer": "Aastik Srivastava", "mobile": "8528294702", "company": "Gramodyam", "agent": "Naman Kumar Gola", "product": "Psychometric Test", "process": "Psychometric Test", "disposition": "Service Completed", "subDisposition": "Psychometric completed", "overallCompleted": "Yes", "etaOverdue": "No", "notConnected": 0, "remarks": "Psychometric Completed", "created": "23 Oct 2026, 07:11 am", "assignedDate": "24 Oct 2026, 11:08 am", "completedDate": "24 Oct 2026, 11:08 am", "leadKey": "u_user_12196"}, {"leadId": "23443", "customer": "Akhilesh", "mobile": "7417593680", "company": "CM Yuva", "agent": "Ajay Sinha", "product": "Udyam Registration", "process": "Registration Doc Collection", "disposition": "Service Pending", "subDisposition": "Pending at Customer End", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 1, "remarks": "AJAY // 11 DECEMBER // OUTBOUND // CST NOT AVAILABLE // CST WILL BE AVAILABLE LATER", "created": "24 Oct 2026, 08:47 am", "assignedDate": "26 Oct 2026, 05:17 am", "completedDate": "", "leadKey": "u_user_12484"}, {"leadId": "48384", "customer": "Madhav Ray", "mobile": "8825108940", "company": "Gramodyam", "agent": "Vasu Tiwari", "product": "Enrollment", "process": "Welcome Call", "disposition": "Service Pending", "subDisposition": "PNP", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 0, "remarks": "Pnp", "created": "10 Dec 2026, 10:16 pm", "assignedDate": "11 Dec 2026, 03:55 pm", "completedDate": "", "leadKey": "u_user_25455"}, {"leadId": "49165", "customer": "Vijay vati", "mobile": "7906813496", "company": "CM Yuva", "agent": "Shagun Kashyap", "product": "Udyam Registration", "process": "Application Filing", "disposition": "Not required", "subDisposition": "Cust Deny", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 2, "remarks": "shagun // outbound // 14-dec // not intrested for udyam registration.", "created": "12 Dec 2026, 02:43 pm", "assignedDate": "12 Dec 2026, 02:46 pm", "completedDate": "", "leadKey": "u_user_25931"}, {"leadId": "45059", "customer": "Mohd.Saruk(nazmeen )", "mobile": "8958717972", "company": "Udyam Launchpad", "agent": "Ankita Yadav", "product": "Loan Application Registration Process", "process": "Application Filing", "disposition": "Service In Progress", "subDisposition": "", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 0, "remarks": "ANKITA / OUT BOUND / SCHEEM GUIDANCE DONE  ankita / out bound / already registered in mudra yojna", "created": "03 Dec 2026, 12:14 pm", "assignedDate": "07 Dec 2026, 05:31 pm", "completedDate": "", "leadKey": "u_user_22995"}, {"leadId": "15470", "customer": "Rajapriyadharshini P", "mobile": "7667250877", "company": "Gramodyam", "agent": "Naman Kumar Gola", "product": "Enrollment", "process": "Aadhaar", "disposition": "Service Pending", "subDisposition": "CIBIL Uploaded", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 0, "remarks": "10 oct / cx said will upload it", "created": "09 Oct 2026, 06:17 pm", "assignedDate": "10 Oct 2026, 08:29 am", "completedDate": "", "leadKey": "u_user_9442"}, {"leadId": "35455", "customer": "Ramkumar", "mobile": "9084169603", "company": "CM Yuva", "agent": "Saurabh Verma", "product": "Supplier Connect", "process": "Relevant Supplier Identified", "disposition": "PNP", "subDisposition": "", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 0, "remarks": "all process done //file at bank", "created": "07 Nov 2026, 04:50 am", "assignedDate": "28 Nov 2026, 11:44 am", "completedDate": "", "leadKey": "u_user_16008"}, {"leadId": "36732", "customer": "Sajid", "mobile": "7505880557", "company": "CM Yuva", "agent": "Saurabh Verma", "product": "Supplier Connect", "process": "Welcome Call", "disposition": "Service Pending", "subDisposition": "PNP", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 0, "remarks": "PNP", "created": "12 Nov 2026, 11:59 am", "assignedDate": "28 Nov 2026, 11:33 am", "completedDate": "", "leadKey": "u_user_16852"}, {"leadId": "47624", "customer": "GANESH ANANDA SHEWALE", "mobile": "7030842080", "company": "IID", "agent": "Ruchi Bajpai", "product": "Course Service", "process": "Welcome Call", "disposition": "Service Completed", "subDisposition": "Cust Not Connected", "overallCompleted": "Yes", "etaOverdue": "No", "notConnected": 3, "remarks": "Ruchi//10 Dec//Welcome call not done//Customer purchased course Biomass Briquettes//7030842080//Busy", "created": "09 Dec 2026, 12:19 pm", "assignedDate": "10 Dec 2026, 10:09 am", "completedDate": "10 Dec 2026, 03:05 pm", "leadKey": "u_user_25207"}, {"leadId": "29734", "customer": "kapil kumar maurya", "mobile": "9721062639", "company": "Gramodyam", "agent": "Vasu Tiwari", "product": "Enrollment", "process": "Aadhaar", "disposition": "Service Completed", "subDisposition": "Aadhaar uploaded", "overallCompleted": "Yes", "etaOverdue": "No", "notConnected": 0, "remarks": "DONE", "created": "01 Nov 2026, 06:10 am", "assignedDate": "02 Nov 2026, 08:55 am", "completedDate": "18 Dec 2026, 05:07 pm", "leadKey": "u_user_14337"}, {"leadId": "28647", "customer": "Kshitij Thakur", "mobile": "9999767828", "company": "IID", "agent": "Ayushi Tiwari", "product": "Industrial Expert Connect", "process": "Meeting Status", "disposition": "Service Completed", "subDisposition": "Cust Deny", "overallCompleted": "Yes", "etaOverdue": "No", "notConnected": 0, "remarks": "customer has changed their industry and currently does not require any services", "created": "31 Oct 2026, 07:42 am", "assignedDate": "27 Nov 2026, 03:40 pm", "completedDate": "27 Nov 2026, 03:44 pm", "leadKey": "u_user_14095"}, {"leadId": "32543", "customer": "Ravi Kumar Gautam", "mobile": "9955386572", "company": "IID", "agent": "Tripti Gupta", "product": "Customized Bankable Project Reports", "process": "Welcome Call", "disposition": "Service Pending", "subDisposition": "Cust Not Connected", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 5, "remarks": "busy", "created": "03 Nov 2026, 12:09 pm", "assignedDate": "02 Dec 2026, 03:51 pm", "completedDate": "", "leadKey": "u_user_15006"}, {"leadId": "16906", "customer": "Dhurub Kumar", "mobile": "9452841992", "company": "Udyam Launchpad", "agent": "", "product": "Loan Application Registration Process", "process": "Standard Process", "disposition": "", "subDisposition": "", "overallCompleted": "No", "etaOverdue": "No", "notConnected": 0, "remarks": "", "created": "13 Oct 2026, 06:29 am", "assignedDate": "", "completedDate": "", "leadKey": "m_9452841992"}, {"leadId": "47903", "customer": "Amit Vishwakarma R", "mobile": "9080286085", "company": "CM Yuva", "agent": "", "product": "Udyam Registration", "process": "Standard Process", "disposition": "", "subDisposition": "", "overallCompleted": "No", "etaOverdue": "No", "notConnected": 0, "remarks": "", "created": "09 Dec 2026, 06:12 pm", "assignedDate": "", "completedDate": "", "leadKey": "u_user_25116"}, {"leadId": "49219", "customer": "Abu Talib", "mobile": "9795067576", "company": "CM Yuva", "agent": "Kalash Singh", "product": "Loan Application Submission process", "process": "Welcome Call", "disposition": "Service Pending", "subDisposition": "Cust Not Connected", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 3, "remarks": "kalash // outbound //busy", "created": "12 Dec 2026, 03:49 pm", "assignedDate": "12 Dec 2026, 04:26 pm", "completedDate": "", "leadKey": "u_user_25982"}, {"leadId": "34930", "customer": "Jyoti prakash kumar", "mobile": "7033606607", "company": "Gramodyam", "agent": "Vasu Tiwari", "product": "CIBIL", "process": "CIBIL", "disposition": "PNP", "subDisposition": "", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 0, "remarks": "", "created": "05 Nov 2026, 08:59 am", "assignedDate": "16 Dec 2026, 04:26 pm", "completedDate": "", "leadKey": "u_user_12845"}, {"leadId": "37578", "customer": "महताब आलम", "mobile": "6388653030", "company": "Udyam Launchpad", "agent": "Ajay Sinha", "product": "Udyam Registration", "process": "Registration Doc Collection", "disposition": "Service Pending", "subDisposition": "Pending at Customer End", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 0, "remarks": "AJAY // 12 DECEMBER // OUTBOUND // CST BUSY // WILL CONNECT LATER", "created": "14 Nov 2026, 12:26 pm", "assignedDate": "14 Nov 2026, 06:56 am", "completedDate": "", "leadKey": "u_user_17391"}, {"leadId": "45557", "customer": "Tamal Mandal", "mobile": "9593684582", "company": "Gramodyam", "agent": "Rakshita Bhardwaj", "product": "Enrollment", "process": "Aadhaar", "disposition": "Service Rejected", "subDisposition": "Rejected", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 0, "remarks": "TOLD CUST ABOUT GRAMODYAM AND ITS REGISTERATION PROCESS. HIS CIBIL SCORE IS LOW SO HE WILL DO THE REGISTERATION BY HIS W", "created": "04 Dec 2026, 01:40 pm", "assignedDate": "05 Dec 2026, 02:08 pm", "completedDate": "", "leadKey": "u_user_23363"}, {"leadId": "28032", "customer": "Shaikh Shoeb", "mobile": "7899030750", "company": "Gramodyam", "agent": "Naman Kumar Gola", "product": "Enrollment", "process": "Aadhaar", "disposition": "Service Pending", "subDisposition": "Cust Not Connected", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 0, "remarks": "NOT COONNECTED", "created": "30 Oct 2026, 03:40 pm", "assignedDate": "31 Oct 2026, 06:14 am", "completedDate": "", "leadKey": "u_user_13919"}, {"leadId": "50763", "customer": "bhavika", "mobile": "6353794186", "company": "CM Yuva", "agent": "", "product": "Udyam Registration", "process": "Standard Process", "disposition": "", "subDisposition": "", "overallCompleted": "No", "etaOverdue": "No", "notConnected": 0, "remarks": "", "created": "16 Dec 2026, 01:08 pm", "assignedDate": "", "completedDate": "", "leadKey": "u_user_27042"}, {"leadId": "22462", "customer": "Nempal Singh", "mobile": "9767403957", "company": "CM Yuva", "agent": "Dhirendra Singh", "product": "Business Counselling", "process": "Counselling", "disposition": "PNP", "subDisposition": "", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 0, "remarks": "According to the customer, they want to start a brass idol manufacturing business and require a loan of ₹5 lakh. They ha", "created": "23 Oct 2026, 04:59 am", "assignedDate": "26 Oct 2026, 05:29 am", "completedDate": "", "leadKey": "u_user_12115"}, {"leadId": "43632", "customer": "🅽🅸🅺🅴🆃 🆁🅹🆄🆃", "mobile": "6387649935", "company": "Udyam Launchpad", "agent": "shailesh trivedi", "product": "Supplier Connect", "process": "Quotation Delivered", "disposition": "Service Completed", "subDisposition": "Rejected", "overallCompleted": "Yes", "etaOverdue": "No", "notConnected": 0, "remarks": "Not Eligible CM Yuva scheme Age Issue Under 21 So Lead Close", "created": "30 Nov 2026, 10:26 am", "assignedDate": "30 Nov 2026, 10:32 am", "completedDate": "02 Dec 2026, 10:55 am", "leadKey": "u_user_22126"}, {"leadId": "21893", "customer": "ANUJ MAURYA", "mobile": "9889336775", "company": "CM Yuva", "agent": "shailesh trivedi", "product": "Supplier Connect", "process": "Welcome Call", "disposition": "Service In Progress", "subDisposition": "", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 0, "remarks": "", "created": "21 Oct 2026, 11:56 am", "assignedDate": "28 Nov 2026, 12:08 pm", "completedDate": "", "leadKey": "u_user_11834"}, {"leadId": "48136", "customer": "Dr.D.S. Gandhi", "mobile": "9408834842", "company": "Gramodyam", "agent": "Vasu Tiwari", "product": "Enrollment", "process": "Welcome Call", "disposition": "Service In Progress", "subDisposition": "", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 0, "remarks": "", "created": "10 Dec 2026, 12:07 pm", "assignedDate": "10 Dec 2026, 12:34 pm", "completedDate": "", "leadKey": "u_user_25284"}, {"leadId": "38108", "customer": "Arvind Nishad", "mobile": "8429690324", "company": "Udyam Launchpad", "agent": "Akash Srivastava", "product": "Loan Application Registration Process", "process": "Application Filing", "disposition": "Not required", "subDisposition": "Cust Deny", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 0, "remarks": "akash sv//25 Nov//called for loan registration process// // vssy// age- 49// edu- B.A// loc- raebareli// cst want to app", "created": "16 Nov 2026, 01:13 pm", "assignedDate": "25 Nov 2026, 02:16 pm", "completedDate": "", "leadKey": "u_user_17809"}, {"leadId": "20063", "customer": "Shubhi Rastogi", "mobile": "8171426427", "company": "CM Yuva", "agent": "Saurabh Kumar", "product": "Loan Application Submission process", "process": "Doc Collection", "disposition": "Service Pending", "subDisposition": "Pending at Customer End", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 0, "remarks": "Guided to share all documents // submission  pending / Saurabh", "created": "17 Oct 2026, 07:15 am", "assignedDate": "17 Oct 2026, 09:04 am", "completedDate": "", "leadKey": "u_user_11154"}, {"leadId": "49880", "customer": "Amit Chaudhary", "mobile": "8601597414", "company": "CM Yuva", "agent": "Ajay Sinha", "product": "GST Registration", "process": "Registration Doc Collection", "disposition": "Service In Progress", "subDisposition": "", "overallCompleted": "No", "etaOverdue": "No", "notConnected": 0, "remarks": "AJAY // 16 DECEMBER //OUTBOUND// WELCOME CALL DONE // GUIDED AND SHARED GST CHK // CST WILL PROVIDE DOCUMENT SOON", "created": "14 Dec 2026, 03:57 pm", "assignedDate": "14 Dec 2026, 05:53 pm", "completedDate": "", "leadKey": "u_user_25917"}, {"leadId": "24702", "customer": "ILAMDEEN", "mobile": "8923548657", "company": "Udyam Launchpad", "agent": "FAIZ", "product": "Loan Application Submission process", "process": "Submission Filling", "disposition": "Service Completed", "subDisposition": "Final Submission Done", "overallCompleted": "Yes", "etaOverdue": "No", "notConnected": 0, "remarks": "faiz/outbound/vssy application submission /final submission done", "created": "26 Oct 2026, 12:45 pm", "assignedDate": "26 Oct 2026, 12:45 pm", "completedDate": "28 Oct 2026, 08:09 am", "leadKey": "u_user_12024"}, {"leadId": "19500", "customer": "Ankit kumar", "mobile": "7827069709", "company": "CM Yuva", "agent": "Suyash Yadav", "product": "Loan Application Submission process", "process": "Submission Filling", "disposition": "Service Completed", "subDisposition": "Final Submission Done", "overallCompleted": "Yes", "etaOverdue": "No", "notConnected": 0, "remarks": "Suyash/ outbound // self submission done 2526342017733", "created": "16 Oct 2026, 07:27 am", "assignedDate": "16 Oct 2026, 07:31 am", "completedDate": "16 Oct 2026, 07:33 am", "leadKey": "u_user_10969"}, {"leadId": "48155", "customer": "Deepak gupta", "mobile": "7040924819", "company": "Udyam Launchpad", "agent": "Akash Srivastava", "product": "Customized Project Report (DPR)", "process": "Custom and Project Report Delivery", "disposition": "Service Completed", "subDisposition": "Report Delivered", "overallCompleted": "Yes", "etaOverdue": "No", "notConnected": 0, "remarks": "akash sv//14 Dec//CPR delivered via WA//", "created": "10 Dec 2026, 12:35 pm", "assignedDate": "10 Dec 2026, 12:35 pm", "completedDate": "14 Dec 2026, 02:11 pm", "leadKey": "u_user_15905"}, {"leadId": "42742", "customer": "अक्षय प्रताप सिंह गौर (अमित सिंह )", "mobile": "6394788758", "company": "CM Yuva", "agent": "Kalash Singh", "product": "Customized Bankable Project Reports", "process": "Welcome Call", "disposition": "Service Pending", "subDisposition": "Cust Not Connected", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 1, "remarks": "kalash // outbound //not connected", "created": "27 Nov 2026, 10:45 am", "assignedDate": "28 Nov 2026, 12:33 pm", "completedDate": "", "leadKey": "u_user_21246"}, {"leadId": "15607", "customer": "Kanhaiya Kumar", "mobile": "9060744741", "company": "Gramodyam", "agent": "Naman Kumar Gola", "product": "Enrollment", "process": "Aadhaar", "disposition": "Service Completed", "subDisposition": "Aadhaar uploaded", "overallCompleted": "Yes", "etaOverdue": "No", "notConnected": 0, "remarks": "done", "created": "10 Oct 2026, 04:22 am", "assignedDate": "10 Oct 2026, 05:56 am", "completedDate": "17 Dec 2026, 06:09 pm", "leadKey": "u_user_9467"}, {"leadId": "35500", "customer": "Pushpendra Kumar", "mobile": "8881785968", "company": "CM Yuva", "agent": "Gyan Prakash", "product": "Supplier Connect", "process": "Quotation Delivered", "disposition": "PNP", "subDisposition": "", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 0, "remarks": "supplier-connect | CM Yuva | Udyami Launchpad | Ready-Made Garment Manufacturing //  Up Mart  and CM yuva portel  inform", "created": "07 Nov 2026, 06:04 am", "assignedDate": "28 Nov 2026, 11:44 am", "completedDate": "", "leadKey": "u_user_16050"}, {"leadId": "40252", "customer": "Deepak Saraswat", "mobile": "8532022837", "company": "Gramodyam", "agent": "Naman Kumar Gola", "product": "Enrollment", "process": "Aadhaar", "disposition": "Service Completed", "subDisposition": "Aadhaar uploaded", "overallCompleted": "Yes", "etaOverdue": "No", "notConnected": 0, "remarks": "done", "created": "21 Nov 2026, 09:38 am", "assignedDate": "21 Nov 2026, 09:56 am", "completedDate": "01 Dec 2026, 05:24 pm", "leadKey": "u_user_19392"}, {"leadId": "8147", "customer": "Applicant Name", "mobile": "7082256091", "company": "CM Yuva", "agent": "Rupali Mishra", "product": "Udyam Registration", "process": "Application Filing", "disposition": "Not required", "subDisposition": "Cust Deny", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 0, "remarks": "Rupali // 06  october  // outbound // udyam  Ragistrationn // cst said that she is just taking trail // CST doesn’t want", "created": "29 Sept 2026, 07:34 am", "assignedDate": "03 Oct 2026, 11:29 am", "completedDate": "", "leadKey": "u_user_8109"}, {"leadId": "43406", "customer": "Dev", "mobile": "9808241832", "company": "Udyam Launchpad", "agent": "FAIZ", "product": "Loan Application Submission process", "process": "Submission Filling", "disposition": "Service Completed", "subDisposition": "Final Submission Done", "overallCompleted": "Yes", "etaOverdue": "No", "notConnected": 7, "remarks": "faiz/outbound/vssy application submission /document received faiz/outbound/vssy application submission /server issue otp", "created": "28 Nov 2026, 05:46 pm", "assignedDate": "28 Nov 2026, 05:46 pm", "completedDate": "03 Dec 2026, 02:55 pm", "leadKey": "u_user_14255"}, {"leadId": "47707", "customer": "ANSU", "mobile": "9569622925", "company": "CM Yuva", "agent": "Gyan Prakash", "product": "Business Counselling", "process": "Counselling", "disposition": "Service Completed", "subDisposition": "Counselling done/ Industry Finalized", "overallCompleted": "Yes", "etaOverdue": "No", "notConnected": 0, "remarks": "CM Yuva | Business Counselling done  //  Kushinagar //  age 26 //   Counselling  done //  industry Finalized //  Snacks ", "created": "09 Dec 2026, 01:58 pm", "assignedDate": "10 Dec 2026, 10:15 am", "completedDate": "10 Dec 2026, 11:52 am", "leadKey": "u_user_24993"}, {"leadId": "42316", "customer": "Satish Chandra Chaurasiya", "mobile": "9451070112", "company": "CM Yuva", "agent": "", "product": "Udyam Registration", "process": "Standard Process", "disposition": "", "subDisposition": "", "overallCompleted": "No", "etaOverdue": "No", "notConnected": 0, "remarks": "", "created": "26 Nov 2026, 11:48 am", "assignedDate": "", "completedDate": "", "leadKey": "u_user_20966"}, {"leadId": "42443", "customer": "uday raj singh", "mobile": "6396789863", "company": "Gramodyam", "agent": "Vasu Tiwari", "product": "Counselling", "process": "Counselling", "disposition": "Service Completed", "subDisposition": "Counselling done/ Industry Finalized", "overallCompleted": "Yes", "etaOverdue": "No", "notConnected": 0, "remarks": "done", "created": "26 Nov 2026, 02:16 pm", "assignedDate": "26 Nov 2026, 02:16 pm", "completedDate": "26 Nov 2026, 03:28 pm", "leadKey": "u_user_19221"}, {"leadId": "42812", "customer": "Sujal Jain", "mobile": "7017670971", "company": "CM Yuva", "agent": "Ajay Sinha", "product": "GST Registration", "process": "Application Filing", "disposition": "Not required", "subDisposition": "Cust Deny", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 0, "remarks": "AJAY // 8 DECEMBER // OUTBOUND//  CST DONOT WANT TO PROCESS FOR GST RIGHT NOW // CST WILL PROCESS FOR GST LATER //", "created": "27 Nov 2026, 12:06 pm", "assignedDate": "27 Nov 2026, 12:49 pm", "completedDate": "", "leadKey": "u_user_21301"}, {"leadId": "41717", "customer": "Rahul", "mobile": "7307960601", "company": "CM Yuva", "agent": "Kalash Singh", "product": "Customized Bankable Project Reports", "process": "Welcome Call", "disposition": "Service Pending", "subDisposition": "Cust Not Connected", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 1, "remarks": "kalash // outbound //pnp", "created": "24 Nov 2026, 05:51 pm", "assignedDate": "27 Nov 2026, 01:40 pm", "completedDate": "", "leadKey": "u_user_20516"}, {"leadId": "19592", "customer": "Adarsh Maurya", "mobile": "6387517412", "company": "Udyam Launchpad", "agent": "Prakhar Mishra", "product": "Supplier Connect", "process": "Quotation Delivered", "disposition": "Service Completed", "subDisposition": "Quotation Uploaded on BIZ/shae to Customer", "overallCompleted": "Yes", "etaOverdue": "No", "notConnected": 0, "remarks": "PNP/Quotation Done", "created": "16 Oct 2026, 09:42 am", "assignedDate": "16 Oct 2026, 09:42 am", "completedDate": "23 Oct 2026, 09:23 am", "leadKey": "u_user_9961"}, {"leadId": "11226", "customer": "Monika saxena", "mobile": "9045670070", "company": "Gramodyam", "agent": "Naman Kumar Gola", "product": "Enrollment", "process": "Aadhaar", "disposition": "Service Rejected", "subDisposition": "Call Disconnected by User", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 0, "remarks": "outbound// cx saiid will upload /i have given the information/7 oct/ Not connected/  cx said call me back after half an ", "created": "03 Oct 2026, 04:04 pm", "assignedDate": "06 Oct 2026, 12:26 pm", "completedDate": "", "leadKey": "u_user_8655"}, {"leadId": "33768", "customer": "PREM PAL", "mobile": "8006119513", "company": "IID", "agent": "Ravindra Choudhary", "product": "Onboarding Call", "process": "Welcome Call", "disposition": "Service In Progress", "subDisposition": "", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 0, "remarks": "", "created": "04 Nov 2026, 07:42 am", "assignedDate": "04 Dec 2026, 10:47 am", "completedDate": "", "leadKey": "u_user_15261"}, {"leadId": "31718", "customer": "Priyanka Shukla", "mobile": "7905574881", "company": "CM Yuva", "agent": "Saurabh Kumar", "product": "Customized Bankable Project Reports", "process": "Custom and Project Report Delivery", "disposition": "Service Completed", "subDisposition": "Certificates Delivered", "overallCompleted": "Yes", "etaOverdue": "No", "notConnected": 0, "remarks": "DPR request  raised // guided on WhatsApp // Saurabh", "created": "03 Nov 2026, 06:46 am", "assignedDate": "03 Nov 2026, 06:47 am", "completedDate": "20 Nov 2026, 10:27 am", "leadKey": "u_user_10139"}, {"leadId": "47131", "customer": "Avesh", "mobile": "8429705792", "company": "CM Yuva", "agent": "", "product": "Udyam Registration", "process": "Standard Process", "disposition": "", "subDisposition": "", "overallCompleted": "No", "etaOverdue": "No", "notConnected": 0, "remarks": "", "created": "08 Dec 2026, 01:58 pm", "assignedDate": "", "completedDate": "", "leadKey": "u_user_24630"}, {"leadId": "43413", "customer": "Vishwakarma Ji", "mobile": "8840519430", "company": "Udyam Launchpad", "agent": "shailesh trivedi", "product": "Business Counselling", "process": "Welcome Call", "disposition": "Follow Up", "subDisposition": "PNP", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 0, "remarks": "PNP 2", "created": "28 Nov 2026, 06:22 pm", "assignedDate": "30 Nov 2026, 10:32 am", "completedDate": "", "leadKey": "u_user_2024"}, {"leadId": "22105", "customer": "Harikesh", "mobile": "7897774291", "company": "CM Yuva", "agent": "Kalash Singh", "product": "Customized Bankable Project Reports", "process": "Custom and Project Report Delivery", "disposition": "Service In Progress", "subDisposition": "", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 0, "remarks": "kalash // outbound //project report requested done // conversation done by whatsapp call busy", "created": "22 Oct 2026, 07:25 am", "assignedDate": "22 Oct 2026, 07:25 am", "completedDate": "", "leadKey": "u_user_11950"}, {"leadId": "49747", "customer": "Shailendra Kumar Verma", "mobile": "9425822411", "company": "IID", "agent": "Ruchi Bajpai", "product": "Course Service", "process": "Welcome Call", "disposition": "Service Completed", "subDisposition": "Cust Not Connected", "overallCompleted": "Yes", "etaOverdue": "No", "notConnected": 3, "remarks": "Ruchi//18 Dec//Welcome call not done//Customer purchased course Homeopathy//9425822411//Busy", "created": "14 Dec 2026, 01:43 pm", "assignedDate": "17 Dec 2026, 03:02 pm", "completedDate": "18 Dec 2026, 03:20 pm", "leadKey": "u_user_27434"}, {"leadId": "5050", "customer": "PRABHA J", "mobile": "9080507281", "company": "Gramodyam", "agent": "Anushka Verma", "product": "Enrollment", "process": "Aadhaar", "disposition": "Service Pending", "subDisposition": "PNP", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 0, "remarks": "pnp", "created": "25 Sept 2026, 07:19 am", "assignedDate": "15 Dec 2026, 02:34 pm", "completedDate": "", "leadKey": "u_user_7592"}, {"leadId": "49489", "customer": "Suraj Kumar Pandey", "mobile": "8739088277", "company": "CM Yuva", "agent": "Shagun Kashyap", "product": "Udyam Registration", "process": "Registration Doc Collection", "disposition": "Service Completed", "subDisposition": "Already Exists", "overallCompleted": "Yes", "etaOverdue": "No", "notConnected": 1, "remarks": "shagun // outbound // 17-dec // customer already have udyam reagistration.", "created": "13 Dec 2026, 06:48 pm", "assignedDate": "14 Dec 2026, 11:33 am", "completedDate": "17 Dec 2026, 10:42 am", "leadKey": "u_user_26180"}, {"leadId": "42290", "customer": "Bipin Singh", "mobile": "7818944436", "company": "Gramodyam", "agent": "Harsh Vardhan", "product": "EDP Training", "process": "EDP Training", "disposition": "Service Completed", "subDisposition": "EDP Training Done & Cert Generated", "overallCompleted": "Yes", "etaOverdue": "No", "notConnected": 0, "remarks": "completed", "created": "26 Nov 2026, 11:19 am", "assignedDate": "26 Nov 2026, 11:19 am", "completedDate": "26 Nov 2026, 11:20 am", "leadKey": "u_user_16754"}, {"leadId": "24701", "customer": "Atul Kumar Tiwari", "mobile": "8052325370", "company": "CM Yuva", "agent": "shailesh trivedi", "product": "Supplier Connect", "process": "Welcome Call", "disposition": "Service In Progress", "subDisposition": "", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 0, "remarks": "", "created": "26 Oct 2026, 12:43 pm", "assignedDate": "02 Nov 2026, 06:15 am", "completedDate": "", "leadKey": "u_user_12883"}, {"leadId": "41351", "customer": "Shaharukh Shagir Shaikh", "mobile": "8237363275", "company": "CM Yuva", "agent": "", "product": "GST Registration", "process": "Standard Process", "disposition": "", "subDisposition": "", "overallCompleted": "No", "etaOverdue": "No", "notConnected": 0, "remarks": "", "created": "24 Nov 2026, 09:58 am", "assignedDate": "", "completedDate": "", "leadKey": "u_user_20271"}, {"leadId": "51382", "customer": "shubham yadav", "mobile": "8878183267", "company": "Gramodyam", "agent": "Rakshita Bhardwaj", "product": "CIBIL", "process": "CIBIL", "disposition": "Service Completed", "subDisposition": "CIBIL Uploaded", "overallCompleted": "Yes", "etaOverdue": "No", "notConnected": 0, "remarks": "done", "created": "17 Dec 2026, 04:36 pm", "assignedDate": "17 Dec 2026, 04:36 pm", "completedDate": "17 Dec 2026, 04:36 pm", "leadKey": "u_user_24391"}, {"leadId": "50253", "customer": "Prakhar Kant Tripathi", "mobile": "9098385073", "company": "Gramodyam", "agent": "Anushka Verma", "product": "Psychometric Test", "process": "Psychometric Test", "disposition": "Service Completed", "subDisposition": "Psychometric completed", "overallCompleted": "Yes", "etaOverdue": "No", "notConnected": 0, "remarks": "psychometric test completed", "created": "15 Dec 2026, 01:06 pm", "assignedDate": "15 Dec 2026, 01:06 pm", "completedDate": "15 Dec 2026, 01:14 pm", "leadKey": "u_user_23189"}, {"leadId": "42848", "customer": "Amrit Bajpai", "mobile": "7830373116", "company": "CM Yuva", "agent": "Shaloo Verma", "product": "GST Registration", "process": "Registration Doc Collection", "disposition": "Service In Progress", "subDisposition": "", "overallCompleted": "No", "etaOverdue": "No", "notConnected": 0, "remarks": "shaloo ///15-dec// outbound // GST registration // welcome call // checklist shared and guided on call//rented property/", "created": "27 Nov 2026, 12:52 pm", "assignedDate": "15 Dec 2026, 12:32 pm", "completedDate": "", "leadKey": "u_user_21327"}, {"leadId": "44345", "customer": "SHILPA PATEL", "mobile": "9712674787", "company": "Gramodyam", "agent": "", "product": "CIBIL", "process": "Standard Process", "disposition": "New", "subDisposition": "", "overallCompleted": "No", "etaOverdue": "No", "notConnected": 0, "remarks": "", "created": "01 Dec 2026, 01:48 pm", "assignedDate": "", "completedDate": "", "leadKey": "u_user_22495"}, {"leadId": "47779", "customer": "BABB000", "mobile": "9305363677", "company": "CM Yuva", "agent": "", "product": "Udyam Registration", "process": "Standard Process", "disposition": "", "subDisposition": "", "overallCompleted": "No", "etaOverdue": "No", "notConnected": 0, "remarks": "", "created": "09 Dec 2026, 03:31 pm", "assignedDate": "", "completedDate": "", "leadKey": "u_user_25032"}, {"leadId": "28967", "customer": "hardik kadivar", "mobile": "9426242401", "company": "IID", "agent": "Ayushi Tiwari", "product": "Industrial Expert Connect", "process": "Meeting Status", "disposition": "Service Completed", "subDisposition": "Cust Deny", "overallCompleted": "Yes", "etaOverdue": "No", "notConnected": 0, "remarks": "customer stated that the services were not useful to them. When asked whether they had dropped their plan, the customer ", "created": "31 Oct 2026, 08:27 am", "assignedDate": "14 Nov 2026, 10:54 am", "completedDate": "14 Nov 2026, 05:26 am", "leadKey": "u_user_2366"}, {"leadId": "29207", "customer": "SATVINDER SINGH", "mobile": "7409984996", "company": "IID", "agent": "Ruchi Bajpai", "product": "Course Service", "process": "Welcome Call", "disposition": "Service Completed", "subDisposition": "Welcome Call Done", "overallCompleted": "Yes", "etaOverdue": "No", "notConnected": 0, "remarks": "Ruchi//02 Nov//Outbound//Welcome call done//Customer purchased course Water Purifier Maintenance//Customer reviewed the ", "created": "31 Oct 2026, 09:29 am", "assignedDate": "02 Nov 2026, 07:25 am", "completedDate": "02 Nov 2026, 09:59 am", "leadKey": "u_user_14508"}, {"leadId": "50343", "customer": "Sarfraj Khan", "mobile": "6393667327", "company": "Udyam Launchpad", "agent": "Ankita Yadav", "product": "Loan Application Submission process", "process": "Submission Filling", "disposition": "Service Completed", "subDisposition": "Final Submission Done", "overallCompleted": "Yes", "etaOverdue": "No", "notConnected": 3, "remarks": "ankita / out bound / csr to do his self submission / details not provided ankita / out bound / dead call ankita / out bo", "created": "15 Dec 2026, 03:02 pm", "assignedDate": "15 Dec 2026, 03:02 pm", "completedDate": "18 Dec 2026, 04:30 pm", "leadKey": "u_user_26644"}, {"leadId": "17056", "customer": "Arvind Kumar", "mobile": "7607100598", "company": "CM Yuva", "agent": "Ajay Sinha", "product": "GST Registration", "process": "Registration Doc Collection", "disposition": "Service Pending", "subDisposition": "Cust Not Connected", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 2, "remarks": "AJAY // 17 DECEMBER //  OUTBOUND // SWITCH OFF", "created": "13 Oct 2026, 06:35 am", "assignedDate": "21 Oct 2026, 07:39 am", "completedDate": "", "leadKey": "u_user_9924"}, {"leadId": "40140", "customer": "Sumit Choudhary\\kanchan", "mobile": "9756250524", "company": "CM Yuva", "agent": "Shaloo Verma", "product": "Udyam Registration", "process": "Registration Doc Collection", "disposition": "Service In Progress", "subDisposition": "", "overallCompleted": "No", "etaOverdue": "No", "notConnected": 0, "remarks": "shaloo //16-Dec-26// outbound //Udyam //welcome call //call back done//shared first msg but cx not received//guide wp no", "created": "20 Nov 2026, 06:27 pm", "assignedDate": "15 Dec 2026, 04:50 pm", "completedDate": "", "leadKey": "u_user_19284"}, {"leadId": "13287", "customer": "Aniruddha tiwari", "mobile": "9622818665", "company": "Gramodyam", "agent": "Naman Kumar Gola", "product": "Enrollment", "process": "Aadhaar", "disposition": "Service Completed", "subDisposition": "Aadhaar uploaded", "overallCompleted": "Yes", "etaOverdue": "No", "notConnected": 0, "remarks": "done", "created": "06 Oct 2026, 04:54 pm", "assignedDate": "07 Oct 2026, 09:56 am", "completedDate": "17 Dec 2026, 06:20 pm", "leadKey": "u_user_9066"}, {"leadId": "29293", "customer": "Mo Mushtak", "mobile": "7704825373", "company": "CM Yuva", "agent": "Ajay Sinha", "product": "GST Registration", "process": "Registration Doc Collection", "disposition": "Service Pending", "subDisposition": "Pending at Customer End", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 0, "remarks": "AJAY // 14  DECEMBER // OUTBOUND // CST WILL PROCESS FOR GST AFTER LOAN SANCTION //", "created": "31 Oct 2026, 10:49 am", "assignedDate": "02 Nov 2026, 11:25 am", "completedDate": "", "leadKey": "u_user_14238"}, {"leadId": "8303", "customer": "Pratik Vitthalbhai Dhameliya", "mobile": "9726259292", "company": "Gramodyam", "agent": "Vasu Tiwari", "product": "Counselling", "process": "Counselling", "disposition": "Service Completed", "subDisposition": "Counselling done/ Industry Finalized", "overallCompleted": "Yes", "etaOverdue": "No", "notConnected": 0, "remarks": "done", "created": "29 Sept 2026, 10:58 am", "assignedDate": "05 Oct 2026, 04:49 am", "completedDate": "08 Oct 2026, 09:59 am", "leadKey": "u_user_8133"}, {"leadId": "16899", "customer": "Ram Ashre Yadav", "mobile": "9594928840", "company": "Udyam Launchpad", "agent": "", "product": "Loan Application Registration Process", "process": "Standard Process", "disposition": "", "subDisposition": "", "overallCompleted": "No", "etaOverdue": "No", "notConnected": 0, "remarks": "", "created": "13 Oct 2026, 06:29 am", "assignedDate": "", "completedDate": "", "leadKey": "m_9594928840"}, {"leadId": "16573", "customer": "Muthusaravanan", "mobile": "7397456014", "company": "Gramodyam", "agent": "Naman Kumar Gola", "product": "Enrollment", "process": "Aadhaar", "disposition": "Service Pending", "subDisposition": "Cust Not Connected", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 0, "remarks": "13 oct /Not connected", "created": "12 Oct 2026, 10:28 am", "assignedDate": "13 Oct 2026, 04:24 am", "completedDate": "", "leadKey": "u_user_9971"}, {"leadId": "3895", "customer": "Dheerendra singh", "mobile": "9352769144", "company": "Gramodyam", "agent": "Vasu Tiwari", "product": "Counselling", "process": "Counselling", "disposition": "Service Completed", "subDisposition": "Counselling done/ Industry Finalized", "overallCompleted": "Yes", "etaOverdue": "No", "notConnected": 0, "remarks": "done", "created": "24 Sept 2026, 07:48 am", "assignedDate": "09 Oct 2026, 06:23 am", "completedDate": "09 Oct 2026, 12:48 pm", "leadKey": "u_user_7466"}, {"leadId": "13965", "customer": "bhupendra kumar mishra", "mobile": "8931972621", "company": "CM Yuva", "agent": "Ajay Sinha", "product": "Udyam Registration", "process": "Application Filing", "disposition": "Not required", "subDisposition": "Customer Unresponsive", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 1, "remarks": "AJAY // 23 NOVEMBER . // OUTBOUND// CST  NOT RESPONDING // CLOSED AS GUIDED", "created": "07 Oct 2026, 05:27 am", "assignedDate": "24 Oct 2026, 07:25 am", "completedDate": "", "leadKey": "u_user_9097"}, {"leadId": "36408", "customer": "nutheti rohini", "mobile": "9182827647", "company": "CM Yuva", "agent": "Rupali Mishra", "product": "Udyam Registration", "process": "Registration Doc Collection", "disposition": "Service In Progress", "subDisposition": "", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 3, "remarks": "Rupali // 17  November  // outbound // udyam  Ragistrationn // welcome call not done // pnp // 3 attempt", "created": "11 Nov 2026, 12:12 pm", "assignedDate": "14 Nov 2026, 11:36 am", "completedDate": "", "leadKey": "u_user_16717"}, {"leadId": "49276", "customer": "Soluqen Technologies", "mobile": "9243339494", "company": "CM Yuva", "agent": "", "product": "Udyam Registration", "process": "Standard Process", "disposition": "", "subDisposition": "", "overallCompleted": "No", "etaOverdue": "No", "notConnected": 0, "remarks": "", "created": "12 Dec 2026, 05:05 pm", "assignedDate": "", "completedDate": "", "leadKey": "u_user_26013"}, {"leadId": "22292", "customer": "DHARM RAJ", "mobile": "9005883580", "company": "CM Yuva", "agent": "Prakhar Mishra", "product": "Supplier Connect", "process": "Relevant Supplier Identified", "disposition": "PNP", "subDisposition": "", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 0, "remarks": "PNP/PNP/Busy/Call Cut Automatic", "created": "22 Oct 2026, 11:22 am", "assignedDate": "23 Oct 2026, 05:12 am", "completedDate": "", "leadKey": "u_user_12037"}, {"leadId": "51086", "customer": "Mohd Abdul Haris", "mobile": "9151624553", "company": "UPTEX MITRA", "agent": "", "product": "Supplier Connect - Machine", "process": "Standard Process", "disposition": "Product Activated Without Payment", "subDisposition": "", "overallCompleted": "No", "etaOverdue": "No", "notConnected": 0, "remarks": "", "created": "17 Dec 2026, 10:41 am", "assignedDate": "", "completedDate": "", "leadKey": "u_user_27289"}, {"leadId": "37019", "customer": "Anil Gupta", "mobile": "8887628126", "company": "UPTEX MITRA", "agent": "", "product": "Customized Project Report (DPR)", "process": "Standard Process", "disposition": "Product Activated Without Payment", "subDisposition": "", "overallCompleted": "No", "etaOverdue": "No", "notConnected": 0, "remarks": "", "created": "12 Nov 2026, 05:32 pm", "assignedDate": "", "completedDate": "", "leadKey": "u_user_17042"}, {"leadId": "39999", "customer": "Rohit kumar", "mobile": "6267586961", "company": "CM Yuva", "agent": "Shagun Kashyap", "product": "Udyam Registration", "process": "Application Filing", "disposition": "Not required", "subDisposition": "Cust Deny", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 0, "remarks": "shagun // outbound // 20-nov // customer belongs to Chhattisgarh, not Uttar Pradesh.", "created": "20 Nov 2026, 02:18 pm", "assignedDate": "20 Nov 2026, 03:21 pm", "completedDate": "", "leadKey": "u_user_19201"}, {"leadId": "39531", "customer": "Manish Upadhyay", "mobile": "8808236461", "company": "Gramodyam", "agent": "Naman Kumar Gola", "product": "Counselling", "process": "Counselling", "disposition": "Service Completed", "subDisposition": "Counselling done/ Industry Finalized", "overallCompleted": "Yes", "etaOverdue": "No", "notConnected": 0, "remarks": "counselling completed", "created": "19 Nov 2026, 12:59 pm", "assignedDate": "19 Nov 2026, 12:59 pm", "completedDate": "20 Nov 2026, 02:02 pm", "leadKey": "u_user_9902"}, {"leadId": "8022", "customer": "Rajani Soni", "mobile": "6394524860", "company": "CM Yuva", "agent": "Saurabh Verma", "product": "Supplier Connect", "process": "Quotation Delivered", "disposition": "Service Completed", "subDisposition": "Cust Not Connected", "overallCompleted": "Yes", "etaOverdue": "No", "notConnected": 0, "remarks": "Cust Deny", "created": "29 Sept 2026, 07:12 am", "assignedDate": "11 Dec 2026, 12:34 pm", "completedDate": "06 Oct 2026, 09:27 am", "leadKey": "u_user_8936"}, {"leadId": "9174", "customer": "Vikas Haribans Chaurasia", "mobile": "9619118052", "company": "Gramodyam", "agent": "Harsh Vardhan", "product": "Enrollment", "process": "Aadhaar", "disposition": "Service Completed", "subDisposition": "Cust Not Connected", "overallCompleted": "Yes", "etaOverdue": "No", "notConnected": 1, "remarks": "aadhar completed, customer cut the call", "created": "30 Sept 2026, 10:36 am", "assignedDate": "30 Sept 2026, 12:01 pm", "completedDate": "18 Dec 2026, 03:04 pm", "leadKey": "u_user_8278"}, {"leadId": "38214", "customer": "Ganendra Singh", "mobile": "9719683623", "company": "CM Yuva", "agent": "Kalash Singh", "product": "Customized Bankable Project Reports", "process": "Custom and Project Report Delivery", "disposition": "Service In Progress", "subDisposition": "", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 0, "remarks": "kalash // inbound // dpr applied no.- 9627348561 , calling no.- 9719683623 , guidasnce done  , ivr transfer done , webin", "created": "16 Nov 2026, 04:31 pm", "assignedDate": "18 Nov 2026, 11:40 am", "completedDate": "", "leadKey": "u_user_16130"}, {"leadId": "37543", "customer": "Ajay Kumar Verma", "mobile": "7518377127", "company": "CM Yuva", "agent": "Saurabh Verma", "product": "Supplier Connect", "process": "Quotation Delivered", "disposition": "Service Completed", "subDisposition": "Quotation Uploaded on BIZ/shae to Customer", "overallCompleted": "Yes", "etaOverdue": "No", "notConnected": 0, "remarks": "supplier-connect | Service completed | DPR Served", "created": "14 Nov 2026, 11:43 am", "assignedDate": "28 Nov 2026, 11:24 am", "completedDate": "18 Dec 2026, 06:07 pm", "leadKey": "u_user_17413"}, {"leadId": "10149", "customer": "Jurru Kumar", "mobile": "6302013785", "company": "Gramodyam", "agent": "Vasu Tiwari", "product": "Enrollment", "process": "Aadhaar", "disposition": "Service Rejected", "subDisposition": "Call Disconnected by User", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 0, "remarks": "cx is not interested right now", "created": "01 Oct 2026, 11:54 pm", "assignedDate": "17 Oct 2026, 06:52 am", "completedDate": "", "leadKey": "u_user_8449"}, {"leadId": "36927", "customer": "sanjay vishwakarma", "mobile": "7828716043", "company": "Gramodyam", "agent": "Naman Kumar Gola", "product": "Enrollment", "process": "Aadhaar", "disposition": "Service Pending", "subDisposition": "Aadhaar Pending", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 0, "remarks": "cx bool rha tha kii saturday koo aadhaar upload krengei", "created": "12 Nov 2026, 03:54 pm", "assignedDate": "13 Nov 2026, 12:17 pm", "completedDate": "", "leadKey": "u_user_16976"}, {"leadId": "21883", "customer": "Arvind Kumar", "mobile": "9258956932", "company": "CM Yuva", "agent": "Suyash Yadav", "product": "Loan Application Submission process", "process": "Submission Filling", "disposition": "Service Completed", "subDisposition": "Final Submission Done", "overallCompleted": "Yes", "etaOverdue": "No", "notConnected": 0, "remarks": "kalash // outbound //pnp Suyash// connect on whatsapp // final submission done 2526341619892", "created": "21 Oct 2026, 11:28 am", "assignedDate": "20 Nov 2026, 06:20 pm", "completedDate": "20 Nov 2026, 06:21 pm", "leadKey": "u_user_11724"}, {"leadId": "40270", "customer": "Kuldeep Sharma", "mobile": "7652061994", "company": "CM Yuva", "agent": "Pragya", "product": "Udyam Registration", "process": "Registration Doc Collection", "disposition": "Service Pending", "subDisposition": "Pending at Customer End", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 1, "remarks": "pragya//outbound//27 nov//welcome call pending// cb", "created": "21 Nov 2026, 10:35 am", "assignedDate": "21 Nov 2026, 10:43 am", "completedDate": "", "leadKey": "u_user_19406"}, {"leadId": "47339", "customer": "Alok Kumar Maury", "mobile": "9598559994", "company": "CM Yuva", "agent": "Saurabh Kumar", "product": "Loan Application Submission process", "process": "Welcome Call", "disposition": "Service Pending", "subDisposition": "PNP", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 0, "remarks": "pnp // Saurabh", "created": "08 Dec 2026, 05:26 pm", "assignedDate": "09 Dec 2026, 11:01 am", "completedDate": "", "leadKey": "u_user_24739"}, {"leadId": "8064", "customer": "Vipin Kumar", "mobile": "6392947089", "company": "CM Yuva", "agent": "Saurabh Verma", "product": "Supplier Connect", "process": "Quotation Delivered", "disposition": "Service Completed", "subDisposition": "Customer Unresponsive", "overallCompleted": "Yes", "etaOverdue": "No", "notConnected": 0, "remarks": "Customer Unresponsive", "created": "29 Sept 2026, 07:12 am", "assignedDate": "11 Dec 2026, 12:37 pm", "completedDate": "11 Dec 2026, 02:43 pm", "leadKey": "u_user_9602"}, {"leadId": "37906", "customer": "Tushar Gupta", "mobile": "9820897343", "company": "Gramodyam", "agent": "Harsh Vardhan", "product": "Enrollment", "process": "Aadhaar", "disposition": "Service Pending", "subDisposition": "Cust Not Connected", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 3, "remarks": "pnp", "created": "15 Nov 2026, 08:16 pm", "assignedDate": "16 Nov 2026, 12:01 pm", "completedDate": "", "leadKey": "u_user_17683"}, {"leadId": "35478", "customer": "Deepak Tiwari", "mobile": "7380489723", "company": "CM Yuva", "agent": "Suyash Yadav", "product": "Loan Application Submission process", "process": "Submission Filling", "disposition": "Service Completed", "subDisposition": "Final Submission Done", "overallCompleted": "Yes", "etaOverdue": "No", "notConnected": 0, "remarks": "guided to share all documents // submission pending // Saurabh Suyash// outbound // final submission done 26273419811351", "created": "07 Nov 2026, 05:42 am", "assignedDate": "26 Nov 2026, 02:14 pm", "completedDate": "26 Nov 2026, 02:19 pm", "leadKey": "u_user_16036"}, {"leadId": "30555", "customer": "Sunil Malviya", "mobile": "9617458157", "company": "CM Yuva", "agent": "Rupali Mishra", "product": "Udyam Registration", "process": "Registration Doc Collection", "disposition": "Service In Progress", "subDisposition": "", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 3, "remarks": "Rupali //18 November  // outbound // udyam  Ragistrationn // welcome call not done// incoming calls are not available on", "created": "02 Nov 2026, 07:43 am", "assignedDate": "02 Nov 2026, 07:58 am", "completedDate": "", "leadKey": "u_user_14518"}, {"leadId": "45326", "customer": "Abhaye kumar mishra", "mobile": "9719795073", "company": "Gramodyam", "agent": "Vasu Tiwari", "product": "Enrollment", "process": "Aadhaar", "disposition": "Service Completed", "subDisposition": "Aadhaar uploaded", "overallCompleted": "Yes", "etaOverdue": "No", "notConnected": 1, "remarks": "adhaar uploaded by cx - ask to complete psy test", "created": "03 Dec 2026, 06:41 pm", "assignedDate": "04 Dec 2026, 04:25 pm", "completedDate": "05 Dec 2026, 03:42 pm", "leadKey": "u_user_23166"}, {"leadId": "14603", "customer": "Priya Tomar", "mobile": "7668453937", "company": "CM Yuva", "agent": "Shagun Kashyap", "product": "Udyam Registration", "process": "Application Filing", "disposition": "Service Completed", "subDisposition": "Customer Unresponsive", "overallCompleted": "Yes", "etaOverdue": "No", "notConnected": 5, "remarks": "shagun // outbound // 18-dec // no incoming on this number .", "created": "08 Oct 2026, 08:07 am", "assignedDate": "24 Oct 2026, 07:30 am", "completedDate": "18 Dec 2026, 03:18 pm", "leadKey": "u_user_10161"}, {"leadId": "5925", "customer": "OP Yadav", "mobile": "9911274958", "company": "IID", "agent": "Mamta", "product": "Customized Bankable Project Reports", "process": "Welcome Call", "disposition": "Service Pending", "subDisposition": "Cust Not Connected", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 1, "remarks": "Mamta // 14 dec    // follow up call // busy", "created": "26 Sept 2026, 10:18 am", "assignedDate": "14 Dec 2026, 04:57 pm", "completedDate": "", "leadKey": "u_user_7048"}, {"leadId": "30402", "customer": "Ajay Kumar", "mobile": "7318494748", "company": "CM Yuva", "agent": "Gyan Prakash", "product": "Supplier Connect", "process": "Quotation Delivered", "disposition": "PNP", "subDisposition": "", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 0, "remarks": "supplier-connect | CM Yuva | Udyami Launchpad | Logistics & Delivery Services (Porter, Ola, Uber)  //   Up Mart  and CM ", "created": "02 Nov 2026, 06:43 am", "assignedDate": "28 Nov 2026, 12:03 pm", "completedDate": "", "leadKey": "u_user_14474"}, {"leadId": "17789", "customer": "Prashant Khairnar", "mobile": "8390458975", "company": "Gramodyam", "agent": "Harsh Vardhan", "product": "Enrollment", "process": "Aadhaar", "disposition": "Service Pending", "subDisposition": "CIBIL Uploaded", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 0, "remarks": "cst said he has already discused with our member and will upload docs", "created": "14 Oct 2026, 05:58 am", "assignedDate": "14 Oct 2026, 06:02 am", "completedDate": "", "leadKey": "u_user_10505"}, {"leadId": "39411", "customer": "Sonu saini", "mobile": "8533862590", "company": "CM Yuva", "agent": "Saurabh Kumar", "product": "Loan Application Submission process", "process": "Welcome Call", "disposition": "Service Pending", "subDisposition": "Cust Not Connected", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 1, "remarks": "not connected // Saurabh", "created": "19 Nov 2026, 11:56 am", "assignedDate": "19 Nov 2026, 04:10 pm", "completedDate": "", "leadKey": "u_user_18790"}, {"leadId": "19570", "customer": "Sudhir Kumar", "mobile": "8004441515", "company": "CM Yuva", "agent": "Kalash Singh", "product": "Customized Bankable Project Reports", "process": "Doc Collection", "disposition": "Service In Progress", "subDisposition": "", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 0, "remarks": "kalash // outbound // applicant have already udhyam adhar of 2023 , guidance done by anjali", "created": "16 Oct 2026, 09:29 am", "assignedDate": "26 Oct 2026, 09:06 am", "completedDate": "", "leadKey": "u_user_10996"}, {"leadId": "36683", "customer": "Niranjan", "mobile": "8600793027", "company": "IID", "agent": "Tripti Gupta", "product": "Onboarding Call", "process": "Welcome Call", "disposition": "Service Completed", "subDisposition": "Welcome Call Done", "overallCompleted": "Yes", "etaOverdue": "No", "notConnected": 0, "remarks": "no concern or related to membership//akash sv//09 Jan//welcome call done//customer has purchased Associate membership//g", "created": "12 Nov 2026, 11:29 am", "assignedDate": "13 Nov 2026, 11:19 am", "completedDate": "13 Nov 2026, 05:51 am", "leadKey": "u_user_16831"}, {"leadId": "32485", "customer": "Vineet Raghav", "mobile": "9958304205", "company": "IID", "agent": "Prachi", "product": "Supplier Connect", "process": "Welcome Call", "disposition": "Service In Progress", "subDisposition": "", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 0, "remarks": "", "created": "03 Nov 2026, 11:55 am", "assignedDate": "04 Nov 2026, 06:29 am", "completedDate": "", "leadKey": "u_user_14993"}, {"leadId": "37646", "customer": "Vinesh//Swati", "mobile": "6396784882", "company": "CM Yuva", "agent": "Dhirendra Singh", "product": "Supplier Connect", "process": "Quotation Delivered", "disposition": "PNP", "subDisposition": "", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 0, "remarks": "The customer has the quotation and will share it with us shortly.", "created": "14 Nov 2026, 02:05 pm", "assignedDate": "28 Nov 2026, 11:33 am", "completedDate": "", "leadKey": "u_user_17471"}, {"leadId": "9705", "customer": "Harishankar Shukla", "mobile": "7354263279", "company": "Gramodyam", "agent": "Vasu Tiwari", "product": "Enrollment", "process": "Aadhaar", "disposition": "Service Pending", "subDisposition": "CIBIL Uploaded", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 0, "remarks": "ask to upload the documents", "created": "01 Oct 2026, 07:18 am", "assignedDate": "01 Oct 2026, 08:10 am", "completedDate": "", "leadKey": "u_user_8361"}, {"leadId": "41475", "customer": "Rajesh Kumar", "mobile": "9935643832", "company": "CM Yuva", "agent": "Saurabh Kumar", "product": "Loan Application Submission process", "process": "Doc Collection", "disposition": "Service In Progress", "subDisposition": "", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 0, "remarks": "cst is busy // he will cb // Saurabh", "created": "24 Nov 2026, 12:23 pm", "assignedDate": "25 Nov 2026, 11:01 am", "completedDate": "", "leadKey": "u_user_20350"}, {"leadId": "50488", "customer": "Sikandar Kumar Ram", "mobile": "9199634225", "company": "Gramodyam", "agent": "Harsh Vardhan", "product": "Enrollment", "process": "Aadhaar", "disposition": "Service Pending", "subDisposition": "PNP", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 0, "remarks": "pnp", "created": "15 Dec 2026, 06:02 pm", "assignedDate": "16 Dec 2026, 11:03 am", "completedDate": "", "leadKey": "u_user_26872"}, {"leadId": "36048", "customer": "Amit Mishra", "mobile": "9630435395", "company": "Gramodyam", "agent": "Harsh Vardhan", "product": "Enrollment", "process": "Aadhaar", "disposition": "Service Pending", "subDisposition": "Cust Not Connected", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 2, "remarks": "pnp", "created": "10 Nov 2026, 08:45 am", "assignedDate": "11 Nov 2026, 04:57 am", "completedDate": "", "leadKey": "u_user_16488"}, {"leadId": "34596", "customer": "VivekBharti", "mobile": "9897870897", "company": "IID", "agent": "", "product": "GST Registration", "process": "Standard Process", "disposition": "", "subDisposition": "", "overallCompleted": "No", "etaOverdue": "No", "notConnected": 0, "remarks": "", "created": "04 Nov 2026, 12:00 pm", "assignedDate": "", "completedDate": "", "leadKey": "u_user_15460"}, {"leadId": "48668", "customer": "SUSHIL", "mobile": "7307092026", "company": "Gramodyam", "agent": "", "product": "Psychometric Test", "process": "Standard Process", "disposition": "New", "subDisposition": "", "overallCompleted": "No", "etaOverdue": "No", "notConnected": 0, "remarks": "", "created": "11 Dec 2026, 03:48 pm", "assignedDate": "", "completedDate": "", "leadKey": "u_user_25652"}, {"leadId": "5279", "customer": "Sourabh Lodhi", "mobile": "7828902980", "company": "CM Yuva", "agent": "Shagun Kashyap", "product": "Udyam Registration", "process": "Registration Doc Collection", "disposition": "Service Pending", "subDisposition": "Cust Not Connected", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 0, "remarks": "SHAGUN//OUTBOUND//29-OCT//PHONE OFF", "created": "25 Sept 2026, 10:35 am", "assignedDate": "25 Sept 2026, 10:43 am", "completedDate": "", "leadKey": "u_user_7621"}, {"leadId": "43510", "customer": "K.Udamaraj", "mobile": "9578370114", "company": "Gramodyam", "agent": "Vasu Tiwari", "product": "Enrollment", "process": "Aadhaar", "disposition": "Service Completed", "subDisposition": "Aadhaar uploaded", "overallCompleted": "Yes", "etaOverdue": "No", "notConnected": 0, "remarks": "done", "created": "29 Nov 2026, 12:53 pm", "assignedDate": "30 Nov 2026, 03:04 pm", "completedDate": "08 Dec 2026, 10:43 am", "leadKey": "u_user_21995"}, {"leadId": "51731", "customer": "Mithilesh Kumar", "mobile": "9625138637", "company": "Gramodyam", "agent": "Harsh Vardhan", "product": "Enrollment", "process": "Aadhaar", "disposition": "Service Pending", "subDisposition": "Aadhaar Pending", "overallCompleted": "No", "etaOverdue": "No", "notConnected": 0, "remarks": "customer is planning a spice grinding unit. I have explained the process to them and asked them to complete the required", "created": "18 Dec 2026, 03:42 pm", "assignedDate": "18 Dec 2026, 05:05 pm", "completedDate": "", "leadKey": "u_user_27718"}, {"leadId": "41407", "customer": "Arti Vishwakarma", "mobile": "9161974880", "company": "CM Yuva", "agent": "", "product": "Udyam Registration", "process": "Standard Process", "disposition": "", "subDisposition": "", "overallCompleted": "No", "etaOverdue": "No", "notConnected": 0, "remarks": "", "created": "24 Nov 2026, 11:14 am", "assignedDate": "", "completedDate": "", "leadKey": "u_user_20302"}, {"leadId": "25550", "customer": "SATIESH", "mobile": "9759432982", "company": "CM Yuva", "agent": "Deepika Dixit", "product": "GST Registration", "process": "Application Filing", "disposition": "Not required", "subDisposition": "Cust Deny", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 1, "remarks": "Deepika // 05 Dec // outbond // GST registration // application filling // customer does not require GST registration an", "created": "28 Oct 2026, 06:01 am", "assignedDate": "05 Nov 2026, 06:22 am", "completedDate": "", "leadKey": "u_user_12927"}, {"leadId": "31034", "customer": "Gaurav Kumar Goel", "mobile": "9927156110", "company": "Gramodyam", "agent": "Harsh Vardhan", "product": "Enrollment", "process": "Aadhaar", "disposition": "Service Rejected", "subDisposition": "Rejected", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 0, "remarks": "cst ka existing business hai h spices and oil ka us business k advertisement k liye enq ki thi", "created": "02 Nov 2026, 01:43 pm", "assignedDate": "03 Nov 2026, 05:26 am", "completedDate": "", "leadKey": "u_user_14670"}, {"leadId": "8017", "customer": "Krishan", "mobile": "7300831416", "company": "CM Yuva", "agent": "Dhirendra Singh", "product": "Supplier Connect", "process": "Relevant Supplier Identified", "disposition": "PNP", "subDisposition": "", "overallCompleted": "No", "etaOverdue": "Yes", "notConnected": 0, "remarks": "The customer has been contacted multiple times, but no response has been received. Therefore, the case is being closed.", "created": "29 Sept 2026, 07:12 am", "assignedDate": "03 Oct 2026, 05:17 am", "completedDate": "", "leadKey": "u_user_9704"}];
+
+    let state = {
+      rows: INITIAL_DATA.slice(),
+      feedbackMap: {}, // optional uploaded feedback rows keyed by agent
+      agentTargets: {}, // editable per-agent targets
+      activeTab: 'tab1',
+      uploadMode: 'replace',
+      selectedProducts: new Set(),
+      selectedProcesses: new Set(),
+      selectedAgents: new Set(),
+      drill: { title: '', rows: [], filtered: [] },
+      charts: { disp: null, comp: null }
+    };
+
+    // Parse "08 Oct 2026, 11:57 pm" or Excel date to YYYY-MM-DD
+    function toIsoDate(raw) {
+      if (!raw) return '';
+      const s = String(raw).trim();
+      if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+      const clean = s.split(',')[0].trim();
+      const d = new Date(clean);
+      if (!isNaN(d.getTime())) return d.toISOString().split('T')[0];
+      return '';
+    }
+
+    function isAssigned(r) {
+      const a = String(r.agent || '').trim().toLowerCase();
+      return a !== '' && a !== 'unassigned' && a !== 'na' && a !== 'n/a' && a !== '-';
+    }
+
+    function effectiveStatus(r) {
+      if (!isAssigned(r)) {
+        const d = String(r.disposition || '').trim().toLowerCase();
+        if (!d || d.includes('pend') || d.includes('new') || d.includes('unassign')) return 'Not Assigned';
+        if (d.includes('not required') || d.includes('reject') || d.includes('deny')) return 'Not Required / Rejected';
+        return 'Not Assigned';
+      }
+      const d = String(r.disposition || '').trim().toLowerCase();
+      if (!d || d.includes('pend')) return 'Pending';
+      if (d.includes('complete')) return 'Completed';
+      if (d.includes('progress') || d.includes('follow up') || d.includes('cb ') || d.includes('active')) return 'In Progress';
+      if (d.includes('not required') || d.includes('reject') || d.includes('deny')) return 'Not Required / Rejected';
+      if (d.includes('pnp')) return 'Pending';
+      return r.disposition || 'Pending';
+    }
+
+    function isCompletedRow(r) {
+      return String(r.overallCompleted || '').trim().toLowerCase() === 'yes' || effectiveStatus(r) === 'Completed';
+    }
+
+    function toast(msg, type='ok') {
+      const box = document.getElementById('toast-box');
+      const el = document.createElement('div');
+      const cls = type === 'err' ? 'bg-rose-900 text-rose-50' : 'bg-slate-900 text-white';
+      el.className = `pointer-events-auto px-4 py-2.5 rounded-xl text-xs font-semibold shadow-lg ${cls}`;
+      el.textContent = msg;
+      box.appendChild(el);
+      setTimeout(() => el.remove(), 3200);
+    }
+
+    // Filter Options
+    function populateFilters() {
+      const companies = new Set(), products = new Set(), processes = new Set(), agents = new Set();
+      state.rows.forEach(r => {
+        if (r.company) companies.add(r.company);
+        if (r.product) products.add(r.product);
+        if (r.process) processes.add(r.process);
+        if (isAssigned(r)) agents.add(r.agent);
+      });
+
+      const cEl = document.getElementById('f-company');
+      const curC = cEl.value;
+      cEl.innerHTML = `<option value="ALL">All Companies</option>` +
+        Array.from(companies).sort().map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
+      if (companies.has(curC)) cEl.value = curC;
+
+      buildMsDropdown('product', Array.from(products).sort(), state.selectedProducts);
+      buildMsDropdown('process', Array.from(processes).sort(), state.selectedProcesses);
+      buildMsDropdown('agent', Array.from(agents).sort(), state.selectedAgents);
+      updateMsLabels();
+    }
+
+    function buildMsDropdown(type, items, selectedSet) {
+      const dd = document.getElementById(`ms-${type}-dd`);
+      dd.innerHTML = `
+        <div class="flex items-center justify-between px-2 py-1 border-b border-slate-100 mb-1">
+          <button type="button" onclick="selectAllMs('${type}')" class="text-[10px] font-bold text-indigo-600 hover:underline cursor-pointer">Select All</button>
+          <button type="button" onclick="clearMs('${type}')" class="text-[10px] font-bold text-slate-500 hover:underline cursor-pointer">Clear</button>
+        </div>
+        ${items.map(it => `
+          <label class="flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-slate-50 text-xs cursor-pointer">
+            <input type="checkbox" value="${esc(it)}" ${selectedSet.has(it) ? 'checked' : ''} onchange="onMsChange('${type}', this)" class="rounded border-slate-300 text-indigo-600" />
+            <span class="truncate">${esc(it)}</span>
+          </label>
+        `).join('')}
+      `;
+    }
+
+    function toggleMs(type) {
+      ['product', 'process', 'agent'].forEach(t => {
+        const el = document.getElementById(`ms-${t}-dd`);
+        if (t === type) el.classList.toggle('hidden');
+        else el.classList.add('hidden');
+      });
+    }
+
+    document.addEventListener('click', (e) => {
+      ['product', 'process', 'agent'].forEach(t => {
+        const wrap = document.getElementById(`ms-${t}-wrap`);
+        if (wrap && !wrap.contains(e.target)) {
+          document.getElementById(`ms-${t}-dd`).classList.add('hidden');
+        }
+      });
+    });
+
+    function onMsChange(type, cb) {
+      const set = type === 'product' ? state.selectedProducts : type === 'process' ? state.selectedProcesses : state.selectedAgents;
+      if (cb.checked) set.add(cb.value); else set.delete(cb.value);
+      updateMsLabels();
+      applyAllFilters();
+    }
+
+    function selectAllMs(type) {
+      const set = type === 'product' ? state.selectedProducts : type === 'process' ? state.selectedProcesses : state.selectedAgents;
+      document.querySelectorAll(`#ms-${type}-dd input[type=checkbox]`).forEach(cb => { cb.checked = true; set.add(cb.value); });
+      updateMsLabels(); applyAllFilters();
+    }
+
+    function clearMs(type) {
+      const set = type === 'product' ? state.selectedProducts : type === 'process' ? state.selectedProcesses : state.selectedAgents;
+      set.clear();
+      document.querySelectorAll(`#ms-${type}-dd input[type=checkbox]`).forEach(cb => cb.checked = false);
+      updateMsLabels(); applyAllFilters();
+    }
+
+    function updateMsLabels() {
+      const map = [
+        ['product', state.selectedProducts, 'All Products'],
+        ['process', state.selectedProcesses, 'All Processes'],
+        ['agent', state.selectedAgents, 'All Agents']
+      ];
+      map.forEach(([t, set, def]) => {
+        const sp = document.querySelector(`#ms-${t}-btn span`);
+        if (!set.size) sp.textContent = def;
+        else if (set.size === 1) sp.textContent = Array.from(set)[0];
+        else sp.textContent = `${set.size} Selected`;
+      });
+    }
+
+    function getFilteredRows() {
+      const df = document.getElementById('f-date-from').value;
+      const dt = document.getElementById('f-date-to').value;
+      const comp = document.getElementById('f-company').value;
+
+      let activeCount = 0;
+      if (df) activeCount++;
+      if (dt) activeCount++;
+      if (comp !== 'ALL') activeCount++;
+      if (state.selectedProducts.size) activeCount++;
+      if (state.selectedProcesses.size) activeCount++;
+      if (state.selectedAgents.size) activeCount++;
+
+      const pill = document.getElementById('filter-count-pill');
+      if (activeCount) { pill.textContent = `${activeCount} Active`; pill.classList.remove('hidden'); }
+      else pill.classList.add('hidden');
+
+      return state.rows.filter(r => {
+        const iso = toIsoDate(r.created);
+        if (df && iso && iso < df) return false;
+        if (dt && iso && iso > dt) return false;
+        if (comp !== 'ALL' && r.company !== comp) return false;
+        if (state.selectedProducts.size && !state.selectedProducts.has(r.product)) return false;
+        if (state.selectedProcesses.size && !state.selectedProcesses.has(r.process)) return false;
+        if (state.selectedAgents.size && !state.selectedAgents.has(r.agent)) return false;
+        return true;
+      });
+    }
+
+    function resetAllFilters() {
+      document.getElementById('f-date-from').value = '';
+      document.getElementById('f-date-to').value = '';
+      document.getElementById('f-company').value = 'ALL';
+      state.selectedProducts.clear();
+      state.selectedProcesses.clear();
+      state.selectedAgents.clear();
+      populateFilters();
+      renderCurrentTab();
+    }
+
+    function applyAllFilters() {
+      renderCurrentTab();
+    }
+
+    function switchTab(id) {
+      state.activeTab = id;
+      document.querySelectorAll('.tab-btn').forEach(b => {
+        const act = b.dataset.tab === id;
+        b.classList.toggle('bg-white', act);
+        b.classList.toggle('text-indigo-700', act);
+        b.classList.toggle('border-indigo-600', act);
+        b.classList.toggle('text-slate-600', !act);
+        b.classList.toggle('border-transparent', !act);
+      });
+      renderCurrentTab();
+      lucide.createIcons();
+    }
+
+    function esc(s) {
+      return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+    }
+    function escJs(s) {
+      return String(s ?? '').replace(/\\/g,'\\\\').replace(/'/g,"\\'");
+    }
+
+    function countBtn(n, expr, cls='font-bold text-slate-800') {
+      if (!n) return `<span class="text-slate-300">0</span>`;
+      return `<button onclick="${expr}" class="count-btn ${cls}">${Number(n).toLocaleString()}</button>`;
+    }
+
+    // Drill-Down
+    function openDrill(title, rows) {
+      state.drill = { title, rows, filtered: rows };
+      document.getElementById('drill-search').value = '';
+      renderDrill();
+      const m = document.getElementById('drill-modal');
+      m.classList.remove('hidden'); m.classList.add('flex');
+      lucide.createIcons();
+    }
+    function closeDrill() {
+      const m = document.getElementById('drill-modal');
+      m.classList.add('hidden'); m.classList.remove('flex');
+    }
+    function filterDrill(q) {
+      const s = String(q||'').toLowerCase().trim();
+      state.drill.filtered = !s ? state.drill.rows : state.drill.rows.filter(r =>
+        Object.values(r).some(v => String(v||'').toLowerCase().includes(s))
+      );
+      renderDrill();
+    }
+    function renderDrill() {
+      document.getElementById('drill-title').textContent = state.drill.title;
+      document.getElementById('drill-sub').textContent = `Showing ${state.drill.filtered.length} of ${state.drill.rows.length} records`;
+      const body = document.getElementById('drill-body');
+      if (!state.drill.filtered.length) {
+        body.innerHTML = `<div class="py-12 text-center text-sm text-slate-400">No records found.</div>`;
+        return;
+      }
+      body.innerHTML = `
+        <table class="w-full text-xs text-left border-collapse">
+          <thead class="bg-slate-100 text-slate-700 font-bold sticky top-0">
+            <tr>
+              <th class="px-3 py-2.5 border-b">#</th>
+              <th class="px-3 py-2.5 border-b">Lead ID</th>
+              <th class="px-3 py-2.5 border-b">Customer</th>
+              <th class="px-3 py-2.5 border-b">Mobile</th>
+              <th class="px-3 py-2.5 border-b">Company</th>
+              <th class="px-3 py-2.5 border-b">Product</th>
+              <th class="px-3 py-2.5 border-b">Process</th>
+              <th class="px-3 py-2.5 border-b">Agent</th>
+              <th class="px-3 py-2.5 border-b">Status</th>
+              <th class="px-3 py-2.5 border-b">Sub-disposition</th>
+              <th class="px-3 py-2.5 border-b">Remarks</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-200">
+            ${state.drill.filtered.slice(0, 500).map((r, i) => `
+              <tr class="hover:bg-indigo-50/40">
+                <td class="px-3 py-2 text-slate-400">${i+1}</td>
+                <td class="px-3 py-2 font-bold text-indigo-700 whitespace-nowrap">${esc(r.leadId)}</td>
+                <td class="px-3 py-2 font-medium whitespace-nowrap">${esc(r.customer)}</td>
+                <td class="px-3 py-2 whitespace-nowrap">${esc(r.mobile)}</td>
+                <td class="px-3 py-2 whitespace-nowrap">${esc(r.company)}</td>
+                <td class="px-3 py-2 font-semibold text-indigo-900">${esc(r.product)}</td>
+                <td class="px-3 py-2">${esc(r.process)}</td>
+                <td class="px-3 py-2 font-semibold ${isAssigned(r)?'text-cyan-700':'text-rose-500'} whitespace-nowrap">${isAssigned(r)?esc(r.agent):'Not Assigned'}</td>
+                <td class="px-3 py-2 font-bold whitespace-nowrap">${esc(effectiveStatus(r))}</td>
+                <td class="px-3 py-2">${esc(r.subDisposition)}</td>
+                <td class="px-3 py-2 text-slate-500 max-w-[220px] truncate">${esc(r.remarks)}</td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      `;
+    }
+
+    function exportDrillExcel() {
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(state.drill.filtered), 'Details');
+      XLSX.writeFile(wb, 'Drilldown_Details.xlsx');
+      toast('Exported selected details!');
+    }
+
+    // Tab Renderer
+    function renderCurrentTab() {
+      const area = document.getElementById('tab-area');
+      const rows = getFilteredRows();
+
+      // TAB 1: Dashboard
+      if (state.activeTab === 'tab1') {
+        const total = rows.length;
+        const assigned = rows.filter(isAssigned).length;
+        const notAssigned = total - assigned;
+        const inProgress = rows.filter(r => effectiveStatus(r) === 'In Progress').length;
+        const pending = rows.filter(r => effectiveStatus(r) === 'Pending').length;
+        const notReq = rows.filter(r => effectiveStatus(r) === 'Not Required / Rejected').length;
+        const completed = rows.filter(isCompletedRow).length;
+
+        const cards = [
+          { k:'all', label:'Total Services', v:total, icon:'layers', c:'text-indigo-700 bg-indigo-50 border-indigo-200' },
+          { k:'assigned', label:'Assigned', v:assigned, icon:'user-check', c:'text-cyan-700 bg-cyan-50 border-cyan-200' },
+          { k:'completed', label:'Completed', v:completed, icon:'check-circle-2', c:'text-emerald-700 bg-emerald-50 border-emerald-200' },
+          { k:'notAssigned', label:'Not Assigned', v:notAssigned, icon:'user-x', c:'text-slate-700 bg-slate-100 border-slate-200' },
+          { k:'inProgress', label:'In Progress', v:inProgress, icon:'loader', c:'text-violet-700 bg-violet-50 border-violet-200' },
+          { k:'pending', label:'Pending', v:pending, icon:'clock', c:'text-amber-700 bg-amber-50 border-amber-200' },
+          { k:'notReq', label:'Not Required / Rejected', v:notReq, icon:'x-circle', c:'text-rose-700 bg-rose-50 border-rose-200' }
+        ];
+
+        area.innerHTML = `
+          <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3.5 mb-6">
+            ${cards.map(c => `
+              <button onclick="drillKpi('${c.k}')" class="text-left rounded-2xl border ${c.c} p-4 hover:shadow-md hover:-translate-y-0.5 transition cursor-pointer">
+                <div class="flex items-center justify-between mb-2">
+                  <span class="text-[11px] font-bold uppercase tracking-tight leading-tight">${c.label}</span>
+                  <i data-lucide="${c.icon}" class="w-4 h-4 shrink-0"></i>
+                </div>
+                <div class="text-2xl sm:text-3xl font-extrabold text-slate-900">${c.v.toLocaleString()}</div>
+                <div class="text-[10px] font-semibold mt-1 opacity-75">Click for details →</div>
+              </button>
+            `).join('')}
+          </div>
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div class="bg-slate-50/70 rounded-2xl border border-slate-200 p-4">
+              <h3 class="text-xs font-bold text-slate-800 uppercase mb-3">Service Status Breakdown</h3>
+              <div class="h-64 relative"><canvas id="chart-disp"></canvas></div>
+            </div>
+            <div class="bg-slate-50/70 rounded-2xl border border-slate-200 p-4">
+              <h3 class="text-xs font-bold text-slate-800 uppercase mb-3">Company / Project Volume</h3>
+              <div class="h-64 relative"><canvas id="chart-comp"></canvas></div>
+            </div>
+          </div>
+        `;
+        renderCharts(rows, { notAssigned, inProgress, pending, notReq, completed });
+      }
+
+      // TAB 2: Lead Summary Report
+      else if (state.activeTab === 'tab2') {
+        const projMap = groupBy(rows, r => r.company || 'Unspecified');
+        const prodMap = groupBy(rows, r => r.product || 'Other');
+        const statuses = ['Completed', 'In Progress', 'Pending', 'Not Assigned', 'Not Required / Rejected'];
+
+        area.innerHTML = `
+          <div class="space-y-6">
+            <div>
+              <h3 class="text-sm sm:text-base font-extrabold text-slate-900 mb-1">1. Project (Company) Wise Status Report</h3>
+              <p class="text-xs text-slate-500 mb-3">Saare counts clickable hain — click karne par poori details khul jayengi.</p>
+              <div class="overflow-x-auto scroll-box rounded-xl border border-slate-200">
+                <table class="w-full text-xs sm:text-sm text-left border-collapse">
+                  <thead class="bg-slate-100 text-slate-700 font-bold">
+                    <tr>
+                      <th class="sticky-head bg-slate-100 px-4 py-3 border-r">Project / Company</th>
+                      <th class="px-3 py-3 text-right">Total Services</th>
+                      ${statuses.map(s => `<th class="px-3 py-3 text-right whitespace-nowrap">${s}</th>`).join('')}
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-slate-200">
+                    ${Array.from(projMap.entries()).sort((a,b)=>b[1].length-a[1].length).map(([comp, list]) => `
+                      <tr class="hover:bg-indigo-50/30">
+                        <td class="sticky-col bg-white px-4 py-2.5 font-semibold border-r">${esc(comp)}</td>
+                        <td class="px-3 py-2.5 text-right">${countBtn(list.length, `drillGroup('company','${escJs(comp)}','ALL')`, 'font-bold text-indigo-700')}</td>
+                        ${statuses.map(s => {
+                          const c = list.filter(x => effectiveStatus(x) === s).length;
+                          return `<td class="px-3 py-2.5 text-right">${countBtn(c, `drillGroup('company','${escJs(comp)}','${escJs(s)}')`)}</td>`;
+                        }).join('')}
+                      </tr>
+                    `).join('')}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div>
+              <h3 class="text-sm sm:text-base font-extrabold text-slate-900 mb-1">2. Product Wise Status Report</h3>
+              <p class="text-xs text-slate-500 mb-3">Saare counts clickable hain — click karne par poori details khul jayengi.</p>
+              <div class="overflow-x-auto scroll-box rounded-xl border border-slate-200">
+                <table class="w-full text-xs sm:text-sm text-left border-collapse">
+                  <thead class="bg-slate-100 text-slate-700 font-bold">
+                    <tr>
+                      <th class="sticky-head bg-slate-100 px-4 py-3 border-r min-w-[240px]">Product</th>
+                      <th class="px-3 py-3 text-right">Total Services</th>
+                      ${statuses.map(s => `<th class="px-3 py-3 text-right whitespace-nowrap">${s}</th>`).join('')}
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-slate-200">
+                    ${Array.from(prodMap.entries()).sort((a,b)=>b[1].length-a[1].length).map(([prod, list]) => `
+                      <tr class="hover:bg-indigo-50/30">
+                        <td class="sticky-col bg-white px-4 py-2.5 font-semibold border-r">${esc(prod)}</td>
+                        <td class="px-3 py-2.5 text-right">${countBtn(list.length, `drillGroup('product','${escJs(prod)}','ALL')`, 'font-bold text-indigo-700')}</td>
+                        ${statuses.map(s => {
+                          const c = list.filter(x => effectiveStatus(x) === s).length;
+                          return `<td class="px-3 py-2.5 text-right">${countBtn(c, `drillGroup('product','${escJs(prod)}','${escJs(s)}')`)}</td>`;
+                        }).join('')}
+                      </tr>
+                    `).join('')}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
+      // TAB 3: Agent Call Summary Report
+      else if (state.activeTab === 'tab3') {
+        const assignedRows = rows.filter(isAssigned);
+        const agMap = groupBy(assignedRows, r => r.agent);
+        const agents = Array.from(agMap.entries()).sort((a,b)=>b[1].length-a[1].length);
+
+        area.innerHTML = `
+          <div class="space-y-6">
+            <div>
+              <h3 class="text-sm sm:text-base font-extrabold text-slate-900 mb-1">1. Agent Wise Calling Status</h3>
+              <p class="text-xs text-slate-500 mb-3">Connected / Not Connected (PNP), In Progress, Pending aur Completed ka clickable status.</p>
+              <div class="overflow-x-auto scroll-box rounded-xl border border-slate-200">
+                <table class="w-full text-xs sm:text-sm text-left border-collapse">
+                  <thead class="bg-slate-100 text-slate-700 font-bold">
+                    <tr>
+                      <th class="sticky-head bg-slate-100 px-4 py-3 border-r">Agent Name</th>
+                      <th class="px-3 py-3 text-right">Assigned</th>
+                      <th class="px-3 py-3 text-right">In Progress</th>
+                      <th class="px-3 py-3 text-right">Pending</th>
+                      <th class="px-3 py-3 text-right">Completed</th>
+                      <th class="px-3 py-3 text-right">Not Req / Rej</th>
+                      <th class="px-3 py-3 text-right">Not Connected Attempts</th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-slate-200">
+                    ${agents.map(([ag, list]) => {
+                      const nc = list.reduce((s, x) => s + (Number(x.notConnected)||0), 0);
+                      return `
+                      <tr class="hover:bg-indigo-50/30">
+                        <td class="sticky-col bg-white px-4 py-2.5 font-semibold border-r">${esc(ag)}</td>
+                        <td class="px-3 py-2.5 text-right">${countBtn(list.length, `drillAgent('${escJs(ag)}','ALL')`, 'font-bold text-indigo-700')}</td>
+                        <td class="px-3 py-2.5 text-right">${countBtn(list.filter(x=>effectiveStatus(x)==='In Progress').length, `drillAgent('${escJs(ag)}','In Progress')`, 'font-bold text-violet-700')}</td>
+                        <td class="px-3 py-2.5 text-right">${countBtn(list.filter(x=>effectiveStatus(x)==='Pending').length, `drillAgent('${escJs(ag)}','Pending')`, 'font-bold text-amber-700')}</td>
+                        <td class="px-3 py-2.5 text-right">${countBtn(list.filter(isCompletedRow).length, `drillAgent('${escJs(ag)}','Completed')`, 'font-bold text-emerald-700')}</td>
+                        <td class="px-3 py-2.5 text-right">${countBtn(list.filter(x=>effectiveStatus(x)==='Not Required / Rejected').length, `drillAgent('${escJs(ag)}','Not Required / Rejected')`, 'font-bold text-rose-600')}</td>
+                        <td class="px-3 py-2.5 text-right font-semibold text-slate-700">${nc}</td>
+                      </tr>`;
+                    }).join('')}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div>
+              <h3 class="text-sm sm:text-base font-extrabold text-slate-900 mb-1">2. Agent Performance Report (Target & Achievement)</h3>
+              <p class="text-xs text-slate-500 mb-3">Aap har agent ka Target directly edit kar sakte hain — Achievement % live calculate hoga.</p>
+              <div class="overflow-x-auto scroll-box rounded-xl border border-slate-200">
+                <table class="w-full text-xs sm:text-sm text-left border-collapse">
+                  <thead class="bg-slate-100 text-slate-700 font-bold">
+                    <tr>
+                      <th class="sticky-head bg-slate-100 px-4 py-3 border-r">Agent Name</th>
+                      <th class="px-3 py-3 text-right">Target (Editable)</th>
+                      <th class="px-3 py-3 text-right">Achievement (Completed)</th>
+                      <th class="px-3 py-3 text-right">Achievement %</th>
+                      <th class="px-3 py-3 text-right">Gap</th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-slate-200">
+                    ${agents.map(([ag, list]) => {
+                      const ach = list.filter(isCompletedRow).length;
+                      const tgt = state.agentTargets[ag] ?? Math.max(list.length, 1);
+                      const pct = tgt > 0 ? ((ach / tgt) * 100).toFixed(1) + '%' : '0%';
+                      const gap = Math.max(0, tgt - ach);
+                      return `
+                      <tr class="hover:bg-emerald-50/30">
+                        <td class="sticky-col bg-white px-4 py-2.5 font-semibold border-r">${esc(ag)}</td>
+                        <td class="px-3 py-2 text-right">
+                          <input type="number" min="0" value="${tgt}" onchange="state.agentTargets['${escJs(ag)}']=Number(this.value)||0;renderCurrentTab()" class="w-20 text-right px-2 py-1 rounded border border-slate-300 font-bold" />
+                        </td>
+                        <td class="px-3 py-2.5 text-right">${countBtn(ach, `drillAgent('${escJs(ag)}','Completed')`, 'font-bold text-emerald-700')}</td>
+                        <td class="px-3 py-2.5 text-right font-bold text-indigo-700">${pct}</td>
+                        <td class="px-3 py-2.5 text-right font-semibold text-amber-700">${gap}</td>
+                      </tr>`;
+                    }).join('')}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
+      // TAB 4: Feedback Report
+      else if (state.activeTab === 'tab4') {
+        const assignedRows = rows.filter(isAssigned);
+        const agMap = groupBy(assignedRows, r => r.agent);
+        const agents = Array.from(agMap.entries()).sort((a,b)=>b[1].filter(isCompletedRow).length - a[1].filter(isCompletedRow).length);
+
+        area.innerHTML = `
+          <div class="space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 class="text-sm sm:text-base font-extrabold text-slate-900">1. Agent Wise Feedback (Overall Completed Cases)</h3>
+                <p class="text-xs text-slate-500">Overall Completed (Achievement) ke saath Rating 1 (Very Low) se 5 (Very Good) ka summary.</p>
+              </div>
+              <label class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-amber-600 text-white hover:bg-amber-700 cursor-pointer">
+                <i data-lucide="upload" class="w-3.5 h-3.5"></i> Upload Feedback Sheet (.xlsx)
+                <input type="file" accept=".xlsx,.xls,.csv" onchange="handleFeedbackUpload(event)" class="hidden" />
+              </label>
+            </div>
+            <div class="overflow-x-auto scroll-box rounded-xl border border-slate-200">
+              <table class="w-full text-xs sm:text-sm text-left border-collapse">
+                <thead class="bg-slate-100 text-slate-700 font-bold">
+                  <tr>
+                    <th class="sticky-head bg-slate-100 px-4 py-3 border-r">Agent Name</th>
+                    <th class="px-3 py-3 text-right bg-emerald-50 text-emerald-900">Overall Completed</th>
+                    <th class="px-3 py-3 text-right text-rose-700">1</th>
+                    <th class="px-3 py-3 text-right text-orange-700">2</th>
+                    <th class="px-3 py-3 text-right text-amber-700">3</th>
+                    <th class="px-3 py-3 text-right text-blue-700">4</th>
+                    <th class="px-3 py-3 text-right text-emerald-700">5</th>
+                    <th class="px-3 py-3 text-right bg-indigo-50 text-indigo-900">Avg Rating</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-200">
+                  ${agents.map(([ag, list]) => {
+                    const comp = list.filter(isCompletedRow).length;
+                    const fb = state.feedbackMap[ag] || { 1:0, 2:0, 3:0, 4:0, 5:0 };
+                    const totFb = fb[1]+fb[2]+fb[3]+fb[4]+fb[5];
+                    const avg = totFb ? ((fb[1]*1+fb[2]*2+fb[3]*3+fb[4]*4+fb[5]*5)/totFb).toFixed(2) : '—';
+                    return `
+                    <tr class="hover:bg-indigo-50/30">
+                      <td class="sticky-col bg-white px-4 py-2.5 font-semibold border-r">${esc(ag)}</td>
+                      <td class="px-3 py-2.5 text-right bg-emerald-50/30">${countBtn(comp, `drillAgent('${escJs(ag)}','Completed')`, 'font-bold text-emerald-700')}</td>
+                      <td class="px-3 py-2.5 text-right">${fb[1]}</td>
+                      <td class="px-3 py-2.5 text-right">${fb[2]}</td>
+                      <td class="px-3 py-2.5 text-right">${fb[3]}</td>
+                      <td class="px-3 py-2.5 text-right">${fb[4]}</td>
+                      <td class="px-3 py-2.5 text-right">${fb[5]}</td>
+                      <td class="px-3 py-2.5 text-right font-bold text-indigo-700 bg-indigo-50/20">${avg}</td>
+                    </tr>`;
+                  }).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        `;
+      }
+
+      // TAB UPLOAD: Daily Raw Upload Hub
+      else if (state.activeTab === 'tabUpload') {
+        area.innerHTML = `
+          <div class="max-w-3xl mx-auto space-y-5 py-4">
+            <div class="bg-gradient-to-r from-indigo-50 to-blue-50 border border-indigo-200 rounded-2xl p-6 text-center space-y-3">
+              <div class="w-12 h-12 rounded-2xl bg-indigo-600 text-white flex items-center justify-center mx-auto">
+                <i data-lucide="upload-cloud" class="w-6 h-6"></i>
+              </div>
+              <h3 class="text-lg font-extrabold text-slate-900">Daily Raw Excel Upload</h3>
+              <p class="text-xs text-slate-600 max-w-md mx-auto">
+                Har roj apni latest <b>All Raw Data.xlsx</b> ya CSV file yahan upload karein. Saare 31,000+ rows turant load ho kar saare filters, cards, aur clickable reports ko update kar denge.
+              </p>
+              <div class="flex items-center justify-center gap-3 pt-1">
+                <label class="inline-flex items-center gap-1.5 text-xs font-semibold cursor-pointer">
+                  <input type="radio" name="umode" value="replace" ${state.uploadMode==='replace'?'checked':''} onchange="state.uploadMode='replace'" /> Replace Old Data
+                </label>
+                <label class="inline-flex items-center gap-1.5 text-xs font-semibold cursor-pointer">
+                  <input type="radio" name="umode" value="append" ${state.uploadMode==='append'?'checked':''} onchange="state.uploadMode='append'" /> Append New Rows
+                </label>
+              </div>
+              <label class="mt-3 inline-flex items-center gap-2 px-6 py-3 rounded-xl text-sm font-bold bg-indigo-600 text-white hover:bg-indigo-700 shadow-md cursor-pointer transition">
+                <i data-lucide="file-up" class="w-4 h-4"></i> Choose Excel / CSV File
+                <input type="file" accept=".xlsx,.xls,.csv" onchange="handleRawUpload(event)" class="hidden" />
+              </label>
+            </div>
+            <div class="bg-slate-50 border border-slate-200 rounded-xl p-4 text-xs text-slate-600 space-y-1">
+              <p><b>Supported Columns (Exact Match with All Raw Data.xlsx):</b></p>
+              <p>Lead ID, Customer, Mobile, Company, Agent, Product, Process, Disposition, Sub-disposition, Overall completed, Not connected attempts, Remarks, Created (IST), Assigned date (IST), Completed date (IST), Lead key.</p>
+              <p class="pt-1 font-semibold text-slate-800">Current Loaded Rows: ${state.rows.length.toLocaleString()}</p>
+            </div>
+          </div>
+        `;
+      }
+    }
+
+    function groupBy(arr, fn) {
+      const m = new Map();
+      arr.forEach(x => {
+        const k = fn(x);
+        if (!m.has(k)) m.set(k, []);
+        m.get(k).push(x);
+      });
+      return m;
+    }
+
+    function drillKpi(k) {
+      const rows = getFilteredRows();
+      const map = {
+        all: ['Total Services', rows],
+        assigned: ['Assigned Services', rows.filter(isAssigned)],
+        completed: ['Completed Services', rows.filter(isCompletedRow)],
+        notAssigned: ['Not Assigned Services', rows.filter(r => !isAssigned(r))],
+        inProgress: ['In Progress Services', rows.filter(r => effectiveStatus(r) === 'In Progress')],
+        pending: ['Pending Services', rows.filter(r => effectiveStatus(r) === 'Pending')],
+        notReq: ['Not Required / Rejected Services', rows.filter(r => effectiveStatus(r) === 'Not Required / Rejected')]
+      };
+      const [t, r] = map[k];
+      openDrill(t, r);
+    }
+
+    function drillGroup(field, key, status) {
+      let list = getFilteredRows().filter(r => (r[field] || '') === key);
+      if (status !== 'ALL') list = list.filter(r => effectiveStatus(r) === status);
+      openDrill(`${key} — ${status}`, list);
+    }
+
+    function drillAgent(ag, status) {
+      let list = getFilteredRows().filter(r => r.agent === ag);
+      if (status === 'Completed') list = list.filter(isCompletedRow);
+      else if (status !== 'ALL') list = list.filter(r => effectiveStatus(r) === status);
+      openDrill(`${ag} — ${status}`, list);
+    }
+
+    function renderCharts(rows, s) {
+      const c1 = document.getElementById('chart-disp');
+      if (c1) {
+        if (state.charts.disp) state.charts.disp.destroy();
+        state.charts.disp = new Chart(c1, {
+          type: 'doughnut',
+          data: {
+            labels: ['Completed', 'In Progress', 'Pending', 'Not Assigned', 'Not Req / Rej'],
+            datasets: [{ data: [s.completed, s.inProgress, s.pending, s.notAssigned, s.notReq], backgroundColor: ['#10b981','#8b5cf6','#f59e0b','#64748b','#f43f5e'] }]
+          },
+          options: { responsive:true, maintainAspectRatio:false, plugins:{ legend:{ position:'right' } } }
+        });
+      }
+      const c2 = document.getElementById('chart-comp');
+      if (c2) {
+        const top = Array.from(groupBy(rows, r=>r.company).entries()).sort((a,b)=>b[1].length-a[1].length).slice(0, 7);
+        if (state.charts.comp) state.charts.comp.destroy();
+        state.charts.comp = new Chart(c2, {
+          type: 'bar',
+          data: {
+            labels: top.map(x=>x[0]),
+            datasets: [{ label:'Services', data: top.map(x=>x[1].length), backgroundColor:'#4f46e5', borderRadius:6 }]
+          },
+          options: { responsive:true, maintainAspectRatio:false, plugins:{ legend:{ display:false } } }
+        });
+      }
+    }
+
+
+    const ADMIN_PASS_HASH = "240be518fabd2724ddb6f04eeb1da5967448d7e831c08c8fa822809f74c720a9"; // default 'admin123' - change via prompt if desired
+    const SYNC_CFG_KEY = "mis_gh_sync_cfg_v1";
+    const ADMIN_AUTH_KEY = "mis_admin_unlocked_v1";
+
+    function isAdminUnlocked() {
+      return sessionStorage.getItem(ADMIN_AUTH_KEY) === "1";
+    }
+
+    async function sha256Hex(text) {
+      const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+      return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, "0")).join("");
+    }
+
+    function applyAdminVisibility() {
+      const unlocked = isAdminUnlocked();
+      const upBtn = document.getElementById("admin-upload-btn");
+      const syncBtn = document.getElementById("admin-sync-btn");
+      const tabBtn = document.getElementById("tab-upload-btn");
+      const toggleBtn = document.getElementById("admin-toggle-btn");
+      if (upBtn) { upBtn.classList.toggle("hidden", !unlocked); upBtn.classList.toggle("inline-flex", unlocked); }
+      if (syncBtn) { syncBtn.classList.toggle("hidden", !unlocked); syncBtn.classList.toggle("inline-flex", unlocked); }
+      if (tabBtn) { tabBtn.classList.toggle("hidden", !unlocked); tabBtn.classList.toggle("inline-flex", unlocked); }
+      if (toggleBtn) {
+        toggleBtn.innerHTML = unlocked
+          ? '<i data-lucide="unlock" class="w-4 h-4"></i><span>Admin Unlocked</span>'
+          : '<i data-lucide="lock" class="w-4 h-4"></i><span>Admin Login</span>';
+      }
+      if (!unlocked && state.activeTab === "tabUpload") switchTab("tab1");
+      lucide.createIcons();
+    }
+
+    async function toggleAdminAuth() {
+      if (isAdminUnlocked()) {
+        sessionStorage.removeItem(ADMIN_AUTH_KEY);
+        applyAdminVisibility();
+        toast("Admin locked (Viewer mode active).");
+        return;
+      }
+      const pass = prompt("Enter Admin Passcode:");
+      if (pass === null) return;
+      const h = await sha256Hex(pass);
+      if (h === ADMIN_PASS_HASH) {
+        sessionStorage.setItem(ADMIN_AUTH_KEY, "1");
+        applyAdminVisibility();
+        toast("Admin unlocked!");
+      } else {
+        toast("Invalid passcode!", "err");
+      }
+    }
+
+    function getSyncConfig() {
+      const saved = JSON.parse(localStorage.getItem(SYNC_CFG_KEY) || "{}");
+      const parts = window.location.pathname.split("/").filter(Boolean);
+      const ownerDefault = window.location.hostname.endsWith(".github.io") ? window.location.hostname.split(".")[0] : "gauravsml93-cyber";
+      const repoDefault = parts[0] || "service_mis_track_crmreport";
+      return {
+        owner: saved.owner || ownerDefault,
+        repo: saved.repo || repoDefault,
+        branch: saved.branch || "main",
+        path: saved.path || "data/live-data.json",
+        token: saved.token || ""
+      };
+    }
+
+    function openAdminModal() {
+      if (!isAdminUnlocked()) return toast("Unlock Admin first!", "err");
+      const cfg = getSyncConfig();
+      document.getElementById("cfg-owner").value = cfg.owner;
+      document.getElementById("cfg-repo").value = cfg.repo;
+      document.getElementById("cfg-branch").value = cfg.branch;
+      document.getElementById("cfg-path").value = cfg.path;
+      document.getElementById("cfg-token").value = cfg.token;
+      const m = document.getElementById("admin-modal");
+      m.classList.remove("hidden"); m.classList.add("flex");
+      lucide.createIcons();
+    }
+
+    function closeAdminModal() {
+      const m = document.getElementById("admin-modal");
+      m.classList.add("hidden"); m.classList.remove("flex");
+    }
+
+    function saveAdminConfig() {
+      const cfg = {
+        owner: document.getElementById("cfg-owner").value.trim(),
+        repo: document.getElementById("cfg-repo").value.trim(),
+        branch: document.getElementById("cfg-branch").value.trim() || "main",
+        path: document.getElementById("cfg-path").value.trim() || "data/live-data.json",
+        token: document.getElementById("cfg-token").value.trim()
+      };
+      localStorage.setItem(SYNC_CFG_KEY, JSON.stringify(cfg));
+      toast("Sync settings saved locally!");
+    }
+
+    function clearAdminSession() {
+      sessionStorage.removeItem(ADMIN_AUTH_KEY);
+      closeAdminModal();
+      applyAdminVisibility();
+      toast("Admin locked.");
+    }
+
+    async function loadSharedLiveJson() {
+      const cfg = getSyncConfig();
+      const url = `./${cfg.path}?t=${Date.now()}`;
+      try {
+        const res = await fetch(url, { cache: "no-store" });
+        if (!res.ok) return;
+        const payload = await res.json();
+        const rows = Array.isArray(payload) ? payload : payload.rows;
+        if (Array.isArray(rows) && rows.length) {
+          state.rows = rows;
+          if (payload.feedbackMap) state.feedbackMap = payload.feedbackMap;
+          if (payload.agentTargets) state.agentTargets = payload.agentTargets;
+          document.getElementById("status-text").textContent = `Live Synced: ${state.rows.length.toLocaleString()} Rows`;
+          populateFilters();
+          renderCurrentTab();
+        }
+      } catch (_) {}
+    }
+
+    async function publishLiveNow() {
+      if (!isAdminUnlocked()) return toast("Unlock Admin first!", "err");
+      const cfg = getSyncConfig();
+      if (!cfg.owner || !cfg.repo || !cfg.token) {
+        return toast("Owner, Repo aur Token fill karein!", "err");
+      }
+      toast("Publishing live JSON to GitHub...");
+      const apiUrl = `https://api.github.com/repos/${cfg.owner}/${cfg.repo}/contents/${cfg.path}`;
+      const payload = {
+        updatedAt: new Date().toISOString(),
+        rows: state.rows,
+        feedbackMap: state.feedbackMap,
+        agentTargets: state.agentTargets
+      };
+      const b64 = btoa(unescape(encodeURIComponent(JSON.stringify(payload))));
+      let sha = undefined;
+      try {
+        const head = await fetch(`${apiUrl}?ref=${encodeURIComponent(cfg.branch)}`, {
+          headers: { Authorization: `Bearer ${cfg.token}` }
+        });
+        if (head.ok) {
+          const j = await head.json();
+          sha = j.sha;
+        }
+      } catch (_) {}
+
+      const putRes = await fetch(apiUrl, {
+        method: "PUT",
+        headers: {
+          Authorization: `Bearer ${cfg.token}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          message: `Update live MIS data (${state.rows.length} rows)`,
+          content: b64,
+          branch: cfg.branch,
+          ...(sha ? { sha } : {})
+        })
+      });
+      if (putRes.ok) {
+        document.getElementById("status-text").textContent = `Live Published: ${state.rows.length.toLocaleString()} Rows`;
+        toast("Published! Dusre system me refresh par update dikhega.");
+      } else {
+        toast("Publish failed! Token permissions check karein.", "err");
+      }
+    }
+
+    function handleRawUpload(e) {
+      const file = e.target.files[0];
+      if (!file) return;
+      toast('Reading Excel file...');
+      const reader = new FileReader();
+      reader.onload = function(evt) {
+        try {
+          const wb = XLSX.read(new Uint8Array(evt.target.result), { type:'array' });
+          const raw = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval:'' });
+          const mapped = raw.map(r => ({
+            leadId: String(r['Lead ID'] ?? r['leadId'] ?? ''),
+            customer: String(r['Customer'] ?? r['Customer Name'] ?? ''),
+            mobile: String(r['Mobile'] ?? ''),
+            company: String(r['Company'] ?? r['Company Name'] ?? 'Unspecified').trim() || 'Unspecified',
+            agent: String(r['Agent'] ?? r['Agent Name'] ?? '').trim(),
+            product: String(r['Product'] ?? r['Product Name'] ?? 'Other').trim() || 'Other',
+            process: String(r['Process'] ?? r['Process Name'] ?? 'Standard Process').trim() || 'Standard Process',
+            disposition: String(r['Disposition'] ?? '').trim(),
+            subDisposition: String(r['Sub-disposition'] ?? r['Sub Disposition'] ?? '').trim(),
+            overallCompleted: String(r['Overall completed'] ?? 'No').trim(),
+            etaOverdue: String(r['ETA overdue'] ?? 'No').trim(),
+            notConnected: Number(r['Not connected attempts'] ?? 0) || 0,
+            remarks: String(r['Remarks'] ?? '').trim(),
+            created: String(r['Created (IST)'] ?? r['Date'] ?? '').trim(),
+            assignedDate: String(r['Assigned date (IST)'] ?? '').trim(),
+            completedDate: String(r['Completed date (IST)'] ?? '').trim(),
+            leadKey: String(r['Lead key'] ?? '').trim()
+          }));
+          state.rows = state.uploadMode === 'append' ? state.rows.concat(mapped) : mapped;
+          document.getElementById('status-text').textContent = `Loaded: ${state.rows.length.toLocaleString()} Rows`;
+          populateFilters();
+          switchTab('tab1');
+          toast(`Loaded ${mapped.length.toLocaleString()} rows! Publishing to live JSON...`);
+          publishLiveNow();
+        } catch (err) {
+          toast('Invalid Excel/CSV file!', 'err');
+        }
+        e.target.value = '';
+      };
+      reader.readAsArrayBuffer(file);
+    }
+
+    function handleFeedbackUpload(e) {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = function(evt) {
+        const wb = XLSX.read(new Uint8Array(evt.target.result), { type:'array' });
+        const raw = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval:'' });
+        const map = {};
+        raw.forEach(r => {
+          const ag = String(r['Agent'] ?? r['Agent Name'] ?? '').trim();
+          const rt = Math.round(Number(r['Rating'] ?? r['Score'] ?? 0));
+          if (!ag || rt < 1 || rt > 5) return;
+          if (!map[ag]) map[ag] = { 1:0, 2:0, 3:0, 4:0, 5:0 };
+          map[ag][rt]++;
+        });
+        state.feedbackMap = map;
+        renderCurrentTab();
+        toast('Feedback sheet synced!');
+        e.target.value = '';
+      };
+      reader.readAsArrayBuffer(file);
+    }
+
+    function exportAllReports() {
+      const wb = XLSX.utils.book_new();
+      const rows = getFilteredRows();
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), 'Filtered_Raw');
+      XLSX.writeFile(wb, 'Service_MIS_Live_Export.xlsx');
+      toast('Exported MIS Excel!');
+    }
+
+    function openShareModal() {
+      document.getElementById('share-url-input').value = window.location.href;
+      const m = document.getElementById('share-modal');
+      m.classList.remove('hidden'); m.classList.add('flex');
+    }
+    function copyShareUrl() {
+      const i = document.getElementById('share-url-input');
+      i.select(); navigator.clipboard?.writeText(i.value);
+      toast('Link copied!');
+    }
+
+    window.onload = async function() {
+      populateFilters();
+      switchTab('tab1');
+      applyAdminVisibility();
+      await loadSharedLiveJson();
+    };
+  </script>
+</body>
+</html>
